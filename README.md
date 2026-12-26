@@ -11,6 +11,7 @@ contribution, price-volume, broker analysis, …) from that public data.
 
 ```
 GET http://localhost:8000/data/api/v1/nepse-data/market
+GET http://localhost:8000/market/status        # V2 root API (also /v2/...)
 ```
 
 Every response uses the ShareHub envelope:
@@ -244,6 +245,62 @@ lowercase names where applicable.
 |---|---|---|
 | `stock-news` | GET | `companySymbol` (alias `symbol`), `search`, `page`/`Page`, `limit` |
 
+---
+
+## V2 root API — 200+ endpoints, analytics & streaming
+
+The additive V2 API exposes a much wider data surface derived from the same
+cached upstream feeds, using the same envelope and the same optional API keys.
+It is served at the root (canonical, matching the existing V2 test contract)
+and through two convenience aliases:
+
+```
+GET http://localhost:8000/market/status          # canonical root
+GET http://localhost:8000/v2/market/status       # short alias
+GET http://localhost:8000/data/api/v2/nepse-data/market/status  # ShareHub-style alias
+```
+
+`GET /system/version` lists the V2 modules; everything is documented live at
+`/docs` and `/openapi.json`. No key is required unless `NEPSE_REQUIRE_KEY=1`.
+
+| Group | Examples |
+|---|---|
+| Market | `GET /market/status`, `/market/summary`, `/market/overview`, `/market/statistics`, `/market/indices`, `/market/marcap`, `/market/marcap/history`, `/market/breadth`, `/market/sector-performance`, `/market/heatmap`, `/market/price-volume`, `/market/calendar` |
+| Rankings | `/market/gainers`, `/market/losers`, `/market/top-turnover`, `/market/top-volume`, `/market/top-transactions`, `/market/top-traded`, `/market/most-active`, `/market/52-week-highs`, `/market/52-week-lows`, `/market/all-time-highs`, `/market/all-time-lows` |
+| Indices | `/indices`, `/indices/nepse`, `/indices/sensitive`, `/indices/float`, `/indices/sensitive-float`, `/indices/sectors`, `/indices/contributions`, `/indices/{index}`, `/indices/{index}/history`, `/indices/{index}/chart`, `/indices/{index}/constituents`, `/indices/{index}/performance` |
+| Stocks | `/stocks`, `/stocks/screener` (fundamental/price/volume/range filters + sort), `/stocks/most-undervalued`, `/stocks/most-overvalued`, `/stocks/{symbol}`, `/stocks/{symbol}/quote`, `/stocks/{symbol}/ohlc`, `/stocks/{symbol}/history` (date range + daily/weekly/monthly interval), `/stocks/{symbol}/chart`, `/stocks/{symbol}/intraday`, `/stocks/{symbol}/52-week`, `/stocks/{symbol}/all-time-high-low`, `/stocks/{symbol}/market-depth`, `/stocks/{symbol}/trades`, `/stocks/{symbol}/statistics`, `/stocks/{symbol}/price-volume`, `/stocks/{symbol}/performance`, `/stocks/{symbol}/brokers` |
+| Floorsheet | `/floorsheet` (date + symbols/broker filters), `/floorsheet/statistics`, `/floorsheet/large-trades`, `/floorsheet/bulk`, `/floorsheet/stock/{symbol}`, `/floorsheet/broker/{broker_id}`, `/floorsheet/date/{date}`, `/floorsheet/{contract_id}` |
+| Brokers | `/brokers`, `/brokers/rankings`, `/brokers/most-active`, `/brokers/{broker_id}` and `/branches`, `/activity`, `/buying`, `/selling`, `/net-position`, `/stocks`, `/history`, `/favourites` |
+| Companies | `/companies`, `/companies/{symbol}` and `/details`, `/sector`, `/capital`, `/ownership`, `/management`, `/financials`, `/announcements`, `/actions`, `/securities` |
+| Fundamentals & financials | `/fundamentals`, `/fundamentals/{symbol}`, `/financials/{symbol}` and `/quarterly`, `/annual`, `/balance-sheet`, `/income-statement`, `/cash-flow`, `/ratios`, `/history` |
+| Corporate actions & offerings | `/dividends` (`/upcoming`, `/history`, `/{symbol}`), `/corporate-actions` (`/bonus`, `/cash`, `/rights`, `/book-closures`, `/mergers`, `/splits`, `/{symbol}`), `/ipo` (`/upcoming`, `/open`, `/closed`, `/results`, `/{id}`), `/fpo`, `/right-shares`, `/auctions`, `/debentures`, `/public-offerings`, `/mutual-funds` (`/issues`, `/closed-ended`, `/open-ended`, `/compare`, `/{symbol}`, `/nav`, `/nav/history`, `/holdings`, `/dividends`, `/performance`) |
+| Announcements & news | `/announcements` (`/nepse`, `/sebon`, `/agm`, `/board-meetings`, `/financial-results`, `/dividends`, `/book-closures`, `/mergers`, `/company/{symbol}`, `/{id}`), `/news`, `/news/alerts`, `/news/{id}`, `/exchange/notices`, `/exchange/circulars` |
+| Market depth | `/market-depth/{symbol}`, `/market-depth/{symbol}/buy`, `/sell`, `/imbalance`, `/summary` |
+| History | `/history/market`, `/history/stocks/{symbol}`, `/history/indices/{index}`, `/history/sector/{sector}`, `/history/turnover`, `/history/volume`, `/history/transactions`, `/history/floorsheet` |
+| Analytics | `/analytics/returns/{symbol}`, `/analytics/volatility/{symbol}`, `/analytics/correlation?symbols=NABIL,EBL`, `/analytics/drawdown/{symbol}`, `/analytics/relative-strength/{symbol}`, `/analytics/sector-rotation`, `/analytics/market-breadth` |
+| Indicators | `/indicators/{symbol}/sma`, `/ema`, `/rsi`, `/macd`, `/bollinger-bands`, `/atr`, `/stochastic`, `/adx`, `/obv`, `/vwap`, `/pivot-points`, `/support-resistance` |
+| Reference & system | `/reference/sectors`, `/securities`, `/companies`, `/brokers`, `/instruments`, `/holidays`, `/trading-calendar`, `/status-codes`, `/exchange-info`, `/data-sources`; `/system/health`, `/status`, `/data-freshness`, `/version`, `/coverage` |
+| Streaming (WebSocket) | `/ws/market`, `/ws/indices`, `/ws/stocks`, `/ws/stocks/{symbol}`, `/ws/floorsheet`, `/ws/market-depth/{symbol}`, `/ws/announcements` |
+| Auth & accounts | `POST /auth/register`, `POST /auth/login`, `GET /account/usage`, `/account/limits`, `/account/subscription`, `/account/invoices` |
+
+**WebSockets:** send `{"action":"ping"}` / `subscribe` / `unsubscribe`; the server
+sends `welcome`, `subscription_ack`, `pong`, periodic `snapshot` messages and
+heartbeats. Updates are polled snapshots from the cached upstream, not
+tick-by-tick feeds. When `NEPSE_REQUIRE_KEY=1`, pass a key as `?api_key=...`,
+`Authorization: Bearer ...` or `X-Api-Key` on the WebSocket handshake.
+
+**Scopes:** V2 accepts `*`, `v2:*`, `v2:read`, section scopes such as
+`v2:market`, `v2:stocks`, `v2:analytics`, as well as the existing `nepse:*`
+scopes (for example `nepse:read` or `nepse:market`). `/auth/*`, `/account/*`,
+`/system/health` and `/system/version` stay public when a key is required.
+
+**Accounts:** registration/login and account endpoints are local convenience
+features (password hashes via scrypt, session tokens hashed at rest, stored in
+`accounts.json` beside the key store). Usage/subscription/invoice payloads are
+local metadata, not an external billing system.
+
+---
+
 ### Flexible API keys, batch, bundles & extra analytics
 
 These are additive to the ShareHub-compatible API and the 43 raw datasets.
@@ -294,7 +351,8 @@ Management endpoints (JSON envelope; protected by `X-Admin-Key` only when
 | `GET /setup` | Public quick-start metadata and key/auth/explorer URLs. |
 
 Scope examples: `*` (everything), `raw:*` / `raw:read` / `raw:floorsheet`,
-`nepse:*` / `nepse:read` / `nepse:market`, `batch`,
+`nepse:*` / `nepse:read` / `nepse:market`, `v2:*` / `v2:read` / `v2:market` /
+`v2:stocks` / `v2:analytics`, `batch`,
 `bundle:*` / `bundle:stock` / `bundle:market`, `analytics:*` /
 `analytics:indicators`. When a valid key is supplied, its scopes are enforced;
 without a key the legacy open API remains available unless
@@ -538,6 +596,7 @@ app/
   envelope.py, errors.py, timeutils.py, validation.py
   auth.py               optional flexible API-key middleware + scope matching
   routers/nepse.py      all /data/api/v1/nepse-data endpoints
+  routers/v2.py         V2 root API (market, stocks, indices, brokers, analytics, ws, accounts)
   routers/catalog.py    /catalog, /catalog/{dataset}, /raw/{dataset}
   routers/api_keys.py   /keys management (create/list/update/rotate/revoke/me)
   routers/batch.py      POST /batch concurrent multi-dataset fetch
@@ -559,6 +618,11 @@ app/
     profile.py          company profile merger (RSC + mini screener + company list)
     charts.py / charts_resp.py  time windows & chart payloads
     endpoints.py        small shaping helpers
+    common.py           shared V2 shaping/validation/pagination helpers
+    market.py, indices_service.py, securities.py, brokers_ext.py  V2 market/stock/broker views
+    companies.py, fundamentals.py, corporate_actions.py, offerings.py, mutual_funds.py
+    announcements.py, market_depth.py, history_analytics.py, technical.py, reference.py
+    accounts.py         local V2 accounts/sessions (scrypt hashes, JSON store)
 scripts/smoke.py        live end-to-end smoke test
 scripts/setup_key.py    CLI one-command API key creation (hashed at rest)
 tests/                  unit + API tests (no network)

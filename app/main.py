@@ -22,6 +22,7 @@ from .routers.api_keys import router as api_keys_router
 from .routers.batch import router as batch_router
 from .routers.bundles import router as bundles_router
 from .routers.analytics import router as analytics_router
+from .routers.v2 import router as v2_router
 from .services.raw_datasets import DATASETS
 from .services.api_keys import get_key_store
 
@@ -62,7 +63,7 @@ def create_app() -> FastAPI:
             "Drop-in replacement for ShareHub NEPSE Data API — no key, no rate limits, "
             "no allow-list — plus a full-field raw dataset catalog and live explorer."
         ),
-        version="1.2.0",
+        version="1.3.0",
         lifespan=lifespan,
         docs_url="/docs",
         redoc_url=None,
@@ -96,11 +97,16 @@ def create_app() -> FastAPI:
         )
 
     app.include_router(router, prefix="/data/api/v1/nepse-data")
+    # Extended V2 API is served at the root (canonical, as documented in the
+    # V2 tests) and through convenient compatibility aliases.
+    app.include_router(v2_router)
     app.include_router(catalog_router)
     app.include_router(api_keys_router)
     app.include_router(batch_router)
     app.include_router(bundles_router)
     app.include_router(analytics_router)
+    app.include_router(v2_router, prefix="/v2", include_in_schema=False)
+    app.include_router(v2_router, prefix="/data/api/v2/nepse-data", include_in_schema=False)
 
     @app.get("/", include_in_schema=False)
     @app.get("/explorer", include_in_schema=False)

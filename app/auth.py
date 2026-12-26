@@ -12,6 +12,14 @@ from .config import get_settings
 from .services.api_keys import get_key_store
 
 _NEPSE_PREFIX = "/data/api/v1/nepse-data"
+_V2_PREFIXES = ("/v2", "/data/api/v2/nepse-data")
+_V2_ROOT_SECTIONS = {
+    "market", "indices", "stocks", "floorsheet", "brokers", "companies",
+    "fundamentals", "financials", "dividends", "corporate-actions", "ipo",
+    "fpo", "right-shares", "auctions", "debentures", "mutual-funds",
+    "announcements", "news", "exchange", "market-depth", "history",
+    "reference", "system",
+}
 _KEY_QUERY_NAMES = ("api_key",)
 
 
@@ -42,6 +50,16 @@ def _is_public(path: str) -> bool:
     # has its own optional admin guard). /keys/me still checks the key itself.
     if path.startswith("/catalog") or path == "/keys" or path.startswith("/keys/"):
         return True
+    # Developer account/auth and system status endpoints stay reachable when
+    # NEPSE_REQUIRE_KEY=1 is enabled on the data API.
+    if any(path.startswith(p + "/auth/") or path.startswith(p + "/account/") for p in _V2_PREFIXES):
+        return True
+    if any(path == p + "/system/health" or path == p + "/system/version" for p in _V2_PREFIXES):
+        return True
+    if path.startswith("/auth/") or path.startswith("/account/"):
+        return True
+    if path in ("/system/health", "/system/version"):
+        return True
     return False
 
 
@@ -54,6 +72,18 @@ def required_scopes(path: str) -> list[str]:
         if first:
             out.insert(0, f"nepse:{first}")
         return out
+    for prefix in _V2_PREFIXES:
+        if path == prefix or path.startswith(prefix + "/"):
+            rest = path[len(prefix):].strip("/")
+            first = rest.split("/")[0] if rest else ""
+            out = ["v2:read", "nepse:read"]
+            if first:
+                out = [f"v2:{first}", f"nepse:{first}", *out]
+            return out
+    rest = path.strip("/")
+    first = rest.split("/")[0] if rest else ""
+    if first in _V2_ROOT_SECTIONS:
+        return [f"v2:{first}", f"nepse:{first}", "v2:read", "nepse:read"]
     if path == "/raw" or path.startswith("/raw/"):
         rest = path[len("/raw"):].strip("/")
         if not rest:
@@ -69,7 +99,7 @@ def required_scopes(path: str) -> list[str]:
     if path == "/analytics" or path.startswith("/analytics/"):
         rest = path[len("/analytics"):].strip("/")
         name = rest.split("/")[0] if rest else ""
-        return ([f"analytics:{name}"] if name else []) + ["analytics"]
+        return ([f"analytics:{name}"] if name else []) + ["analytics", "v2:analytics", "nepse:analytics"]
     return []
 
 
@@ -83,7 +113,7 @@ def scope_allowed(scopes: list[str] | tuple[str, ...] | None, candidates: list[s
         for cand in candidates:
             if s == cand:
                 return True
-            if s in ("raw", "nepse", "bundle", "analytics") and cand.startswith(s + ":"):
+            if s in ("raw", "nepse", "bundle", "analytics", "v2") and cand.startswith(s + ":"):
                 return True
             if s.endswith("*") and cand.startswith(s[:-1]):
                 return True
