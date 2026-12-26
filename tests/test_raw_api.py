@@ -136,7 +136,7 @@ def test_site_served_at_root_and_explorer_at_explorer(raw_client):
     r = raw_client.get("/")
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/html")
-    assert "Key forge" in r.text and "NEPSE Data API" in r.text and "/keys/quick" in r.text
+    assert "Create an API key" in r.text and "NEPSE Data API" in r.text and "/keys/quick" in r.text
 
     r = raw_client.get("/explorer")
     assert r.status_code == 200
