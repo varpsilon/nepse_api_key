@@ -6,7 +6,7 @@ Public website + API console at `/` (`app/static/site.html`). Field Atlas explor
 
 ## Visual world
 
-Quiet institutional fintech: porcelain mineral-paper ground, deep pine ink, a dark pine Key Forge panel, brass accent for links/emphasis and muted green/red for market states. Calm whitespace, hairline dividers, restrained radii (9–16px), soft elevation only on the forge and code blocks. No bright neon, no sticker-like borders, no emoji.
+Quiet institutional fintech: porcelain mineral-paper ground, deep pine ink, a dark pine Key Forge panel, brass accent for links/emphasis and muted green/red for market states. Editorial Instrument Serif headlines with italic emphasis, Geist UI and Geist Mono code. Calm whitespace, hairline dividers, restrained radii (9–16px), soft elevation only on the forge and code blocks. No bright neon, no sticker-like borders, no emoji.
 
 ## Tokens
 
@@ -20,9 +20,9 @@ Quiet institutional fintech: porcelain mineral-paper ground, deep pine ink, a da
 
 ## Type
 
-- Display: Bricolage Grotesque 600, tracking ≥ -0.035em, clamp max 5.15rem
-- UI/body: Schibsted Grotesk 400–600
-- Code/data: Azeret Mono
+- Display: Instrument Serif 400 (+ italic accent), tracking ≥ -0.02em, clamp max 5.85rem
+- UI/body: Geist 300–600
+- Code/data: Geist Mono
 - Fonts self-hosted in `app/static/fonts/`, served from `/static/fonts/`.
 
 ## Composition & motion
