@@ -38,7 +38,10 @@ def call(path: str, expect: int = 200, timeout: int = 900):
         body = {"_raw": raw[:200].decode(errors="ignore")}
     ok = status == expect
     note = ""
-    if isinstance(body, dict):
+    if path == "/health":
+        ok = ok and isinstance(body, dict) and body.get("status") == "ok"
+        note = f"status={body.get('status')}" if isinstance(body, dict) else ""
+    elif isinstance(body, dict):
         if status == 200:
             ok = ok and body.get("success") is True and "mask" in body
             d = body.get("data")

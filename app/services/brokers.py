@@ -15,6 +15,7 @@ import time
 from typing import Any
 from datetime import datetime, timedelta
 
+from ..cache import get_cache
 from ..config import get_settings
 from ..timeutils import today_npt
 from .data import floorsheet_page, trading_dates
@@ -133,6 +134,12 @@ async def ensure_day_aggregate(date: str) -> dict:
             except Exception:
                 pass
         _mem[date] = agg
+        # Free the raw page cache for historical days: the compact aggregate above
+        # is all we need from now on. Keeps memory bounded on long periods (1Y).
+        if date != today_npt():
+            cache = get_cache()
+            for pi in range(total_pages):
+                cache.delete(f"floor:{date}:{pi}:500")
         return agg
 
 

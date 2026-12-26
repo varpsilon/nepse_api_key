@@ -386,7 +386,17 @@ async def floorsheet_volume_by_symbol(date: str) -> dict[str, dict]:
         return totals
 
     ttl = fresh_ttl() if date == today_npt() else 3600
-    return await get_cache().get(key, fetch, ttl)
+    result = await get_cache().get(key, fetch, ttl)
+    # drop the raw per-page cache for historical days after aggregating
+    if date != today_npt():
+        try:
+            page0 = await floorsheet_page(date, 0, 500)
+            total_pages = int(page0.get("totalPages") or 0)
+            for pi in range(max(total_pages, 1)):
+                get_cache().delete(f"floor:{date}:{pi}:500")
+        except Exception:
+            pass
+    return result
 
 
 # ---------------------------------------------------------- floorsheet ----
