@@ -10,7 +10,7 @@ from fastapi import APIRouter, Request
 from ..config import get_settings
 from ..envelope import now_utc_iso, ok
 from ..errors import ApiError
-from ..services.api_keys import get_key_store
+from ..services.api_keys import all_key_types, get_key_store, key_type_public, normalize_key_type
 
 router = APIRouter()
 
@@ -54,11 +54,17 @@ async def _json_obj(request: Request) -> dict:
     return body
 
 
+def _body_key_type(body: dict):
+    if "type" in body and body.get("type") is not None:
+        return body.get("type")
+    return body.get("keyType")
+
+
 @router.post("/keys")
 async def create_key(request: Request):
     _admin_guard(request)
     body = await _json_obj(request)
-    allowed = {"name", "scopes", "expiresInDays", "rateLimitPerMinute"}
+    allowed = {"name", "scopes", "expiresInDays", "rateLimitPerMinute", "type", "keyType"}
     extra = [k for k in body if k not in allowed]
     if extra:
         raise ApiError(400, "INVALID_PARAM", f"Unknown field(s): {', '.join(map(str, extra))}")
@@ -67,6 +73,7 @@ async def create_key(request: Request):
         scopes=body.get("scopes"),
         expires_in_days=body.get("expiresInDays"),
         rate_limit_per_minute=body.get("rateLimitPerMinute"),
+        key_type=_body_key_type(body),
     )
     return ok(rec)
 
@@ -82,24 +89,28 @@ async def quick_key(request: Request):
         raise ApiError(400, "INVALID_JSON", "Request body must be valid JSON")
     if not isinstance(body, dict):
         raise ApiError(400, "INVALID_PARAM", "Request body must be a JSON object")
-    allowed = {"name", "scopes", "expiresInDays", "rateLimitPerMinute"}
+    allowed = {"name", "scopes", "expiresInDays", "rateLimitPerMinute", "type", "keyType"}
     extra = [k for k in body if k not in allowed]
     if extra:
         raise ApiError(400, "INVALID_PARAM", f"Unknown field(s): {', '.join(map(str, extra))}")
     rec = get_key_store().create(
-        name=body.get("name") if body.get("name") is not None else "universal",
-        scopes=body.get("scopes") if body.get("scopes") is not None else ["*"],
+        name=body.get("name"),
+        scopes=body.get("scopes"),
         expires_in_days=body.get("expiresInDays"),
         rate_limit_per_minute=body.get("rateLimitPerMinute"),
+        key_type=_body_key_type(body),
     )
     key = rec["key"]
     base = _public_base_url(request)
+    kt_info = key_type_public(rec.get("keyType") or "custom")
+    example_path = (kt_info or {}).get("examplePath") or "/raw/market-status"
     rec.update({
         "baseUrl": base,
         "header": "X-Api-Key",
+        "keyTypeInfo": kt_info,
         "env": f"NEPSE_API_KEY={key}",
-        "curlExample": f"curl -H 'X-Api-Key: {key}' '{base}/raw/market-status'",
-        "queryExample": f"{base}/raw/market-status?api_key={key}",
+        "curlExample": f"curl -H 'X-Api-Key: {key}' '{base}{example_path}'",
+        "queryExample": f"{base}{example_path}?api_key={key}",
         "catalogUrl": f"{base}/catalog",
         "explorerUrl": f"{base}/explorer?api_key={key}",
         "docsUrl": f"{base}/docs",
@@ -121,12 +132,16 @@ async def setup_info(request: Request):
         "quickKey": {
             "method": "POST",
             "url": f"{base}/keys/quick",
-            "body": {},
-            "description": "One call creates a universal all-access key and returns copy-paste curl/env/URL examples.",
+            "body": {"type": "universal"},
+            "typesUrl": f"{base}/keys/types",
+            "availableTypes": [t["type"] for t in all_key_types()],
+            "description": "One call creates a key (default universal). Pass {\"type\":\"v1|v2|raw|standard|research|trial\"} for a preset, optionally overriding name/scopes/expiresInDays/rateLimitPerMinute.",
         },
         "keyManagement": {
             "create": "POST /keys",
             "quick": "POST /keys/quick",
+            "types": "GET /keys/types",
+            "type": "GET /keys/types/{type}",
             "list": "GET /keys",
             "me": "GET /keys/me",
             "update": "PATCH /keys/{id}",
@@ -135,6 +150,7 @@ async def setup_info(request: Request):
             "scopes": _scope_help(),
             "adminHeader": "X-Admin-Key (only if NEPSE_ADMIN_KEY is configured)",
         },
+        "keyTypes": all_key_types(),
         "auth": {
             "headers": ["X-Api-Key: <key>", "Authorization: Bearer <key>"],
             "query": "api_key",
@@ -153,11 +169,43 @@ async def setup_info(request: Request):
     })
 
 
+@router.get("/keys/types")
+async def list_key_types():
+    """Public catalogue of ready-made key types."""
+    rows = all_key_types()
+    return ok({
+        "count": len(rows),
+        "types": rows,
+        "usage": {
+            "quick": "POST /keys/quick  body: {\"type\":\"v2\"}",
+            "admin": "POST /keys  body: {\"type\":\"research\",\"name\":\"team-key\"}",
+            "overrides": "Any of scopes, expiresInDays, rateLimitPerMinute override the preset.",
+        },
+        "auth": {
+            "headers": ["X-Api-Key: <key>", "Authorization: Bearer <key>"],
+            "query": "api_key",
+            "optionalByDefault": True,
+        },
+    })
+
+
+@router.get("/keys/types/{key_type}")
+async def get_key_type(key_type: str):
+    try:
+        kt = normalize_key_type(key_type)
+    except ApiError:
+        kt = None
+    info = key_type_public(kt) if kt else None
+    if info is None:
+        raise ApiError(404, "NOT_FOUND", f"Unknown key type '{key_type}'")
+    return ok(info)
+
+
 @router.get("/keys")
 async def list_keys(request: Request):
     _admin_guard(request)
     rows = get_key_store().list()
-    return ok({"count": len(rows), "keys": rows, "scopes": _scope_help()})
+    return ok({"count": len(rows), "keys": rows, "scopes": _scope_help(), "keyTypes": all_key_types()})
 
 
 @router.get("/keys/me")
@@ -202,5 +250,6 @@ def _scope_help() -> dict:
         "batch": "batch",
         "bundles": ["bundle", "bundle:*", "bundle:stock", "bundle:market", "bundle:everything"],
         "analytics": ["analytics", "analytics:*", "analytics:indicators"],
+        "v2": ["v2:read", "v2:*", "v2:<section> (e.g. v2:market, v2:stocks, v2:analytics)"],
         "keys": "keys",
     }

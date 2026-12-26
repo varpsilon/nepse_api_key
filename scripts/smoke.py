@@ -143,6 +143,12 @@ def main():
         results.append(call(f"/keys/me?api_key={key}")[0])
         results.append(call(f"/raw/market-status?api_key={key}")[0])
         results.append(call(f"/keys/{kid}", method="DELETE")[0])
+    # typed key quick issue (V1-compatible scope), then revoke
+    ok, tb, _ = call("/keys/quick", method="POST", json_body={"type": "v1", "name": "smoke-v1"})
+    results.append(ok)
+    if ok:
+        results.append(call(f"/keys/me?api_key={tb['data']['key']}")[0])
+        results.append(call(f"/keys/{tb['data']['id']}", method="DELETE")[0])
     results.append(call("/batch", method="POST", json_body={"requests": [
         {"dataset": "market-status"},
         {"dataset": "stock-news", "params": {"companySymbol": "NABIL", "limit": 2}},
@@ -153,6 +159,7 @@ def main():
     results.append(call("/bundle/everything?ids=market-status,stock-news")[0])
     results.append(call("/analytics/indicators/NABIL?time=1M")[0])
     # V2 root API (served at /, /v2 and /data/api/v2/nepse-data)
+    results.append(call("/keys/types")[0])
     results.append(call("/v2/system/version")[0])
     results.append(call("/v2/system/health")[0])
     results.append(call("/v2/reference/status-codes")[0])

@@ -278,6 +278,86 @@ def test_quick_key_setup_info_hashed_storage_and_bootstrap(ext_client, monkeypat
     assert len(ext_client.get("/keys").json()["data"]["keys"]) == before + 1  # idempotent
 
 
+def test_api_key_types_catalogue_and_typed_issue(ext_client):
+    # Public catalogue of key types.
+    r = ext_client.get("/keys/types")
+    assert r.status_code == 200
+    data = r.json()["data"]
+    ids = {t["type"] for t in data["types"]}
+    assert {"universal", "standard", "v1", "v2", "raw", "research", "trial"} <= ids
+    v2_info = next(t for t in data["types"] if t["type"] == "v2")
+    assert v2_info["scopes"] == ["v2:*"]
+    assert v2_info["rateLimitPerMinute"] == 120
+    assert v2_info["expiresInDays"] is None
+    assert ext_client.get("/keys/types/v2").json()["data"]["type"] == "v2"
+    assert ext_client.get("/keys/types/sharehub").json()["data"]["type"] == "v1"
+    assert ext_client.get("/keys/types/nope").status_code == 404
+
+    # Quick issue by type: v1 key is scoped to normalized V1 endpoints.
+    r = ext_client.post("/keys/quick", json={"type": "v1"})
+    assert r.status_code == 200
+    v1 = r.json()["data"]
+    assert v1["keyType"] == "v1"
+    assert v1["scopes"] == ["nepse:*"]
+    assert v1["rateLimitPerMinute"] == 120
+    assert "/data/api/v1/nepse-data/" in v1["curlExample"]
+    h1 = {"X-Api-Key": v1["key"]}
+    assert ext_client.get("/data/api/v1/nepse-data/my-ip", headers=h1).status_code == 200
+    assert ext_client.get("/raw/market-status", headers=h1).status_code == 403
+
+    # Raw key can only call raw pass-through datasets.
+    r = ext_client.post("/keys/quick", json={"type": "raw", "name": "pipeline"})
+    raw = r.json()["data"]
+    assert raw["keyType"] == "raw" and raw["scopes"] == ["raw:*"]
+    hr = {"X-Api-Key": raw["key"]}
+    assert ext_client.get("/raw/market-status", headers=hr).status_code == 200
+    assert ext_client.get("/data/api/v1/nepse-data/my-ip", headers=hr).status_code == 403
+
+    # Trial/research presets include automatic expiry and limits.
+    r = ext_client.post("/keys/quick", json={"type": "trial"})
+    trial = r.json()["data"]
+    assert trial["keyType"] == "trial"
+    assert trial["rateLimitPerMinute"] == 60
+    assert trial["expiresAt"] is not None
+    r = ext_client.post("/keys/quick", json={"type": "research"})
+    research = r.json()["data"]
+    assert research["keyType"] == "research"
+    assert research["rateLimitPerMinute"] == 120
+    assert research["expiresAt"] is not None
+
+    # Per-field overrides still win over the preset.
+    r = ext_client.post("/keys/quick", json={
+        "type": "trial", "name": "override", "rateLimitPerMinute": 5, "expiresInDays": 2,
+    })
+    over = r.json()["data"]
+    assert over["keyType"] == "trial"
+    assert over["rateLimitPerMinute"] == 5
+    assert over["expiresAt"] is not None
+    r = ext_client.post("/keys/quick", json={"type": "bogus"})
+    assert r.status_code == 400
+
+    # Admin create + type switch via PATCH applies the preset.
+    r = ext_client.post("/keys", json={"type": "research", "name": "research-admin"})
+    rec = r.json()["data"]
+    assert rec["keyType"] == "research" and rec["rateLimitPerMinute"] == 120
+    r = ext_client.patch(f"/keys/{rec['id']}", json={"type": "v2"})
+    upd = r.json()["data"]
+    assert upd["keyType"] == "v2"
+    assert upd["scopes"] == ["v2:*"]
+    assert upd["rateLimitPerMinute"] == 120
+    assert upd["expiresAt"] is None
+    # Direct field patch marks the key as custom.
+    r = ext_client.patch(f"/keys/{rec['id']}", json={"rateLimitPerMinute": 0})
+    assert r.json()["data"]["keyType"] == "custom"
+    assert ext_client.post("/keys", json={"type": "bogus"}).status_code == 400
+
+    # Setup metadata exposes the type catalogue and keeps legacy keys working.
+    s = ext_client.get("/setup").json()["data"]
+    assert s["keyManagement"]["types"] == "GET /keys/types"
+    assert any(t["type"] == "v2" for t in s["keyTypes"])
+    assert s["quickKey"]["body"] == {"type": "universal"}
+
+
 def test_optional_per_key_rate_limit(ext_client):
     r = ext_client.post("/keys", json={"name": "limited", "scopes": ["*"], "rateLimitPerMinute": 2})
     assert r.status_code == 200

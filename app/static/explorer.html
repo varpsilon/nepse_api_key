@@ -754,10 +754,20 @@
       <button class="tab" id="keyCloseBtn" type="button">Close</button>
     </div>
     <div class="key-modal-body">
-      <p class="key-help">Keys are optional by default; pass a key with <code>X-Api-Key</code>, <code>Authorization: Bearer</code>, or <code>?api_key=</code>. Generate one below to get instant all-access setup snippets.</p>
+      <p class="key-help">Keys are optional by default; pass a key with <code>X-Api-Key</code>, <code>Authorization: Bearer</code>, or <code>?api_key=</code>. Choose a key type below for scoped, rate-limited or time-limited access.</p>
       <div class="key-status" id="keyStatus">No key saved</div>
+      <label class="field-label" for="keyTypeSelect" style="margin-top:12px"><code>Key type</code></label>
+      <select id="keyTypeSelect" class="control" style="margin-bottom:12px">
+        <option value="universal">Universal — all endpoints, no per-key limit</option>
+        <option value="standard">Standard — all endpoints, 180/min</option>
+        <option value="v1">V1 — ShareHub-compatible endpoints</option>
+        <option value="v2">V2 — root API, analytics &amp; WebSockets</option>
+        <option value="raw">Raw — pass-through datasets</option>
+        <option value="research">Research — all, 30 days</option>
+        <option value="trial">Trial — all, 7 days</option>
+      </select>
       <div class="key-actions">
-        <button class="btn btn-primary" id="keyGenerateBtn" type="button">Generate all-access key</button>
+        <button class="btn btn-primary" id="keyGenerateBtn" type="button">Generate key</button>
         <button class="btn" id="keyCopyBtn" type="button">Copy key</button>
         <button class="btn" id="keyForgetBtn" type="button">Forget</button>
       </div>
@@ -1431,7 +1441,7 @@
         const setup = state.keySetup;
         const base = location.origin;
         snippet.innerHTML = setup
-          ? `<b>Header</b> <code>X-Api-Key: ${esc(API_KEY)}</code><br><b>Env</b> ${esc(setup.env || `NEPSE_API_KEY=${API_KEY}`)}<br><b>curl</b> ${esc(setup.curlExample || `curl -H 'X-Api-Key: ${API_KEY}' '${base}/raw/market-status'`)}<br><b>Explorer</b> ${esc(setup.explorerUrl || `${base}/explorer?api_key=${API_KEY}`)}`
+          ? `<b>Header</b> <code>X-Api-Key: ${esc(API_KEY)}</code><br><b>Type</b> ${esc(setup.keyType || 'custom')}${setup.expiresAt ? ` · expires ${esc(setup.expiresAt)}` : ''}<br><b>Env</b> ${esc(setup.env || `NEPSE_API_KEY=${API_KEY}`)}<br><b>curl</b> ${esc(setup.curlExample || `curl -H 'X-Api-Key: ${API_KEY}' '${base}/raw/market-status'`)}<br><b>Explorer</b> ${esc(setup.explorerUrl || `${base}/explorer?api_key=${API_KEY}`)}`
           : `<b>Header</b> <code>X-Api-Key: ${esc(API_KEY)}</code><br><b>Query</b> ?api_key=${esc(API_KEY)}<br><b>Catalog</b> ${esc(base + '/catalog')}`;
         snippet.classList.add('show');
       } else {
@@ -1444,6 +1454,7 @@
   function openKeyModal() {
     $('keyModalBackdrop').classList.add('show');
     renderKeyState();
+    loadKeyTypes();
     setTimeout(() => $('keyInput')?.focus(), 60);
   }
   function closeKeyModal() {
@@ -1462,25 +1473,40 @@
 
   async function generateKey() {
     const btn = $('keyGenerateBtn');
+    const type = $('keyTypeSelect')?.value || 'universal';
     btn.disabled = true;
     btn.textContent = 'Generating…';
     try {
       const res = await fetch('/keys/quick', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: '{}',
+        body: JSON.stringify({ type }),
       });
       const payload = await res.json();
       if (!payload.success) throw new Error(payload.message || 'Could not create key');
       applyKey(payload.data.key, payload.data);
-      toast('All-access key created — saved in this browser');
+      toast(`${type} key created — saved in this browser`);
       if (state.current) fetchData();
     } catch (e) {
       toast(String(e.message || e));
     } finally {
       btn.disabled = false;
-      btn.textContent = 'Generate all-access key';
+      btn.textContent = 'Generate key';
     }
+  }
+
+  async function loadKeyTypes() {
+    try {
+      const res = await fetch('/keys/types');
+      const payload = await res.json();
+      if (!payload.success || !Array.isArray(payload.data.types)) return;
+      const sel = $('keyTypeSelect');
+      if (!sel) return;
+      const prev = sel.value;
+      sel.innerHTML = payload.data.types.map((t) => `<option value="${esc(t.type)}">${esc(t.label)} — ${esc(t.description)}</option>`).join('');
+      if (prev) sel.value = prev;
+      state.keyTypes = payload.data.types;
+    } catch {}
   }
 
   async function saveKeyFromInput() {

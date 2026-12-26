@@ -31,6 +31,132 @@ _SCOPE_RE = re.compile(r"^[A-Za-z0-9_.*:-]{1,80}$")
 _KEY_PREFIX = "nepse_"
 _PUBLIC_FIELDS_SKIP = {"keyHash", "key"}
 
+# Named key presets. A type bundles scopes + optional per-minute limit + optional
+# expiry so clients can request a ready-made key with one field. Individual
+# fields still override the preset, keeping the key system fully flexible.
+KEY_TYPES: dict[str, dict] = {
+    "universal": {
+        "type": "universal",
+        "label": "Universal",
+        "description": "All endpoints (V1, V2, raw, batch, bundles, analytics) with no per-key rate limit.",
+        "scopes": ["*"],
+        "rateLimitPerMinute": 0,
+        "expiresInDays": None,
+        "bestFor": "Local apps, notebooks, trusted internal jobs.",
+        "examplePath": "/raw/market-status",
+    },
+    "standard": {
+        "type": "standard",
+        "label": "Standard",
+        "description": "All endpoints with a fair-use per-key rate limit of 180 requests/minute.",
+        "scopes": ["*"],
+        "rateLimitPerMinute": 180,
+        "expiresInDays": None,
+        "bestFor": "Websites and production apps with shared traffic.",
+        "examplePath": "/raw/market-status",
+    },
+    "v1": {
+        "type": "v1",
+        "label": "ShareHub V1 compatible",
+        "description": "ShareHub-compatible normalized API under /data/api/v1/nepse-data only.",
+        "scopes": ["nepse:*"],
+        "rateLimitPerMinute": 120,
+        "expiresInDays": None,
+        "bestFor": "Drop-in ShareHub V1 replacements or migrations.",
+        "examplePath": "/data/api/v1/nepse-data/market",
+    },
+    "v2": {
+        "type": "v2",
+        "label": "V2 analytics & streaming",
+        "description": "V2 root API: market, stocks, indices, brokers, floorsheet, screener, indicators, analytics and WebSockets.",
+        "scopes": ["v2:*"],
+        "rateLimitPerMinute": 120,
+        "expiresInDays": None,
+        "bestFor": "Dashboards, screening tools, technical analysis and WS clients.",
+        "examplePath": "/market/status",
+    },
+    "raw": {
+        "type": "raw",
+        "label": "Raw datasets",
+        "description": "Raw pass-through datasets under /raw/{dataset} only.",
+        "scopes": ["raw:*"],
+        "rateLimitPerMinute": 120,
+        "expiresInDays": None,
+        "bestFor": "Data pipelines and field-level dataset explorers.",
+        "examplePath": "/raw/market-status",
+    },
+    "research": {
+        "type": "research",
+        "label": "Research (30 days)",
+        "description": "All endpoints with a 120/min limit and automatic 30-day expiry.",
+        "scopes": ["*"],
+        "rateLimitPerMinute": 120,
+        "expiresInDays": 30,
+        "bestFor": "Temporary analyst or research-agent access.",
+        "examplePath": "/raw/market-status",
+    },
+    "trial": {
+        "type": "trial",
+        "label": "Trial (7 days)",
+        "description": "All endpoints with a 60/min limit and automatic 7-day expiry.",
+        "scopes": ["*"],
+        "rateLimitPerMinute": 60,
+        "expiresInDays": 7,
+        "bestFor": "Evaluations, demos and onboarding.",
+        "examplePath": "/raw/market-status",
+    },
+}
+_KEY_TYPE_ALIASES = {
+    "all": "universal",
+    "default": "universal",
+    "sharehub": "v1",
+    "nepse": "v1",
+    "nepse-v1": "v1",
+    "v1-compatible": "v1",
+    "v2-api": "v2",
+    "raw-data": "raw",
+    "analyst": "research",
+    "analysis": "research",
+    "trial-key": "trial",
+    "free": "trial",
+}
+
+
+def normalize_key_type(value: Any) -> str | None:
+    """Validate/normalize a key-type name. ``None`` means unspecified."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ApiError(400, "INVALID_PARAM", "type must be a string")
+    s = value.strip().lower().replace("_", "-").replace(" ", "-")
+    if not s:
+        return None
+    s = _KEY_TYPE_ALIASES.get(s, s)
+    if s not in KEY_TYPES:
+        opts = ", ".join(KEY_TYPES)
+        raise ApiError(400, "INVALID_PARAM", f"type must be one of: {opts}")
+    return s
+
+
+def key_type_public(key_type: str) -> dict | None:
+    preset = KEY_TYPES.get(str(key_type or ""))
+    if preset is None:
+        return None
+    return {
+        "type": preset["type"],
+        "label": preset["label"],
+        "description": preset["description"],
+        "scopes": list(preset["scopes"]),
+        "rateLimitPerMinute": preset["rateLimitPerMinute"],
+        "expiresInDays": preset["expiresInDays"],
+        "bestFor": preset["bestFor"],
+        "examplePath": preset["examplePath"],
+    }
+
+
+def all_key_types() -> list[dict]:
+    return [key_type_public(k) for k in KEY_TYPES]  # type: ignore[misc]
+
 
 def _now_dt() -> datetime:
     return datetime.now(timezone.utc)
@@ -165,6 +291,14 @@ class ApiKeyStore:
                             rec.setdefault("lastUsedAt", None)
                             rec.setdefault("usageCount", 0)
                             rec.setdefault("rateLimitPerMinute", 0)
+                            rec.setdefault(
+                                "keyType",
+                                "universal"
+                                if rec.get("scopes") == ["*"]
+                                and not rec.get("expiresAt")
+                                and not int(rec.get("rateLimitPerMinute") or 0)
+                                else "custom",
+                            )
                             rec.pop("key", None)
                             self._keys[str(rec["id"])] = rec
                             self._lookup[str(rec["keyHash"])] = str(rec["id"])
@@ -208,6 +342,7 @@ class ApiKeyStore:
         scopes: list[str],
         expires_at: str | None,
         rate_limit: int,
+        key_type: str = "custom",
         key_id: str | None = None,
     ) -> dict:
         kid = key_id or self._new_id()
@@ -217,6 +352,7 @@ class ApiKeyStore:
             "keyHash": digest,
             "keyPrefix": raw_key[:12],
             "name": name,
+            "keyType": key_type,
             "scopes": scopes,
             "active": True,
             "createdAt": now_utc_iso(),
@@ -252,13 +388,30 @@ class ApiKeyStore:
         scopes: Any = None,
         expires_in_days: Any = None,
         rate_limit_per_minute: Any = None,
+        key_type: Any = None,
     ) -> dict:
-        nm = _validate_name(name)
-        sc = _normalize_scopes(scopes)
-        exp = _expiry_from_days(_validate_days(expires_in_days))
-        rate = _validate_rate(rate_limit_per_minute)
+        kt = normalize_key_type(key_type)
+        if kt is None:
+            kt = "custom" if scopes is not None else "universal"
+        if kt == "custom":
+            sc = _normalize_scopes(scopes)
+            exp = _expiry_from_days(_validate_days(expires_in_days))
+            rate = _validate_rate(rate_limit_per_minute)
+        else:
+            preset = KEY_TYPES[kt]
+            sc = _normalize_scopes(scopes if scopes is not None else preset["scopes"])
+            rate = _validate_rate(
+                rate_limit_per_minute if rate_limit_per_minute is not None else preset["rateLimitPerMinute"]
+            )
+            days = _validate_days(
+                expires_in_days if expires_in_days is not None else preset["expiresInDays"]
+            )
+            exp = _expiry_from_days(days)
+        nm = _validate_name(name if name is not None else (kt if kt != "custom" else "universal"))
         with self._lock:
-            return self._insert(self._new_key(), name=nm, scopes=sc, expires_at=exp, rate_limit=rate)
+            return self._insert(
+                self._new_key(), name=nm, scopes=sc, expires_at=exp, rate_limit=rate, key_type=kt
+            )
 
     def ensure_value(
         self,
@@ -268,12 +421,30 @@ class ApiKeyStore:
         scopes: Any = None,
         expires_in_days: Any = None,
         rate_limit_per_minute: Any = None,
+        key_type: Any = None,
     ) -> dict:
         """Idempotently seed a key from a known secret (e.g. env bootstrap)."""
         value = str(raw_key).strip()
         if not value:
             raise ApiError(400, "INVALID_PARAM", "API key value is required")
         digest = _hash_key(value)
+        kt = normalize_key_type(key_type)
+        if kt is None:
+            kt = "custom" if scopes is not None else "universal"
+        if kt == "custom":
+            sc = _normalize_scopes(scopes)
+            exp = _expiry_from_days(_validate_days(expires_in_days))
+            rate = _validate_rate(rate_limit_per_minute)
+        else:
+            preset = KEY_TYPES[kt]
+            sc = _normalize_scopes(scopes if scopes is not None else preset["scopes"])
+            rate = _validate_rate(
+                rate_limit_per_minute if rate_limit_per_minute is not None else preset["rateLimitPerMinute"]
+            )
+            days = _validate_days(
+                expires_in_days if expires_in_days is not None else preset["expiresInDays"]
+            )
+            exp = _expiry_from_days(days)
         with self._lock:
             existing_id = self._lookup.get(digest)
             if existing_id and existing_id in self._keys:
@@ -281,22 +452,32 @@ class ApiKeyStore:
             return self._insert(
                 value,
                 name=_validate_name(name),
-                scopes=_normalize_scopes(scopes),
-                expires_at=_expiry_from_days(_validate_days(expires_in_days)),
-                rate_limit=_validate_rate(rate_limit_per_minute),
+                scopes=sc,
+                expires_at=exp,
+                rate_limit=rate,
+                key_type=kt,
             )
 
     def update(self, key_id: str, patch: dict) -> dict:
         if not isinstance(patch, dict):
             raise ApiError(400, "INVALID_PARAM", "Request body must be a JSON object")
-        allowed = {"name", "scopes", "active", "expiresInDays", "rateLimitPerMinute"}
+        allowed = {"name", "scopes", "active", "expiresInDays", "rateLimitPerMinute", "type", "keyType"}
         extra = [k for k in patch if k not in allowed]
         if extra:
             raise ApiError(400, "INVALID_PARAM", f"Unknown field(s): {', '.join(map(str, extra))}")
+        kt_req = normalize_key_type(
+            patch.get("type") if patch.get("type") is not None else patch.get("keyType")
+        )
         with self._lock:
             rec = self._keys.get(key_id)
             if rec is None:
                 raise ApiError(404, "NOT_FOUND", f"Unknown API key '{key_id}'")
+            if kt_req:
+                preset = KEY_TYPES[kt_req]
+                rec["keyType"] = kt_req
+                rec["scopes"] = list(preset["scopes"])
+                rec["rateLimitPerMinute"] = preset["rateLimitPerMinute"]
+                rec["expiresAt"] = _expiry_from_days(preset["expiresInDays"])
             if "name" in patch:
                 rec["name"] = _validate_name(patch["name"])
             if "scopes" in patch:
@@ -310,6 +491,8 @@ class ApiKeyStore:
                 rec["expiresAt"] = None if v is None else _expiry_from_days(_validate_days(v))
             if "rateLimitPerMinute" in patch:
                 rec["rateLimitPerMinute"] = _validate_rate(patch["rateLimitPerMinute"])
+            if not kt_req and any(k in patch for k in ("scopes", "expiresInDays", "rateLimitPerMinute")):
+                rec["keyType"] = "custom"
             self._save()
             return public_record(rec)
 
@@ -418,7 +601,7 @@ def get_key_store() -> ApiKeyStore:
         settings = get_settings()
         bootstrap = (getattr(settings, "bootstrap_key", "") or "").strip()
         if bootstrap:
-            _store.ensure_value(bootstrap, name="bootstrap", scopes=["*"])
+            _store.ensure_value(bootstrap, name="bootstrap", scopes=["*"], key_type="universal")
         return _store
 
 

@@ -336,19 +336,57 @@ NEPSE_BOOTSTRAP_KEY=nepse_...
 The explorer also has an **API key** button (one click generates and saves a
 key in the browser). `GET /setup` returns public quick-start metadata.
 
+#### Key types (tiered keys)
+
+Instead of hand-picking scopes, issue a key from a named preset. `GET /keys/types`
+is public and lists every type; `GET /keys/types/{type}` shows one. Both are
+also returned by `GET /setup`.
+
+| Type | Scopes | Rate/min | Expiry | Use for |
+|---|---|---:|---|---|
+| `universal` (default) | `*` | unlimited | none | local apps, notebooks, internal jobs |
+| `standard` | `*` | 180 | none | production websites/apps |
+| `v1` | `nepse:*` | 120 | none | ShareHub-compatible V1 only |
+| `v2` | `v2:*` | 120 | none | V2 root API, analytics, WebSockets |
+| `raw` | `raw:*` | 120 | none | raw `/raw/{dataset}` pipelines |
+| `research` | `*` | 120 | 30 days | temporary analyst/research access |
+| `trial` | `*` | 60 | 7 days | demos/evaluation |
+
+```bash
+# Issue a scoped V2 key in one call
+curl -X POST http://127.0.0.1:8000/keys/quick \
+  -H 'Content-Type: application/json' -d '{"type":"v2","name":"dashboard"}'
+
+# Issue a 7-day trial key with a tighter limit
+curl -X POST http://127.0.0.1:8000/keys/quick \
+  -H 'Content-Type: application/json' -d '{"type":"trial","rateLimitPerMinute":30}'
+
+# List presets
+curl http://127.0.0.1:8000/keys/types
+```
+
+`type` (or `keyType`) is accepted by `POST /keys` and `POST /keys/quick`;
+`PATCH /keys/{id}` can switch a key to another type. Any explicit
+`scopes`, `expiresInDays` or `rateLimitPerMinute` overrides the preset. A key
+with no type and custom scopes is recorded as `custom`. Old keys without a type
+load as `universal` when they have `*` scope and no limit/expiry, otherwise
+`custom`. Existing keyless behaviour is unchanged.
+
 Management endpoints (JSON envelope; protected by `X-Admin-Key` only when
 `NEPSE_ADMIN_KEY` is set):
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /keys/quick` | One-call universal key setup; optional body `{name, scopes, expiresInDays, rateLimitPerMinute}`. Returns `key`, `curlExample`, `env`, `explorerUrl`, `queryExample`, … |
-| `POST /keys` | Create a key: `{"name":"research-agent","scopes":["*"],"expiresInDays":30,"rateLimitPerMinute":120}` (all fields optional). Returns the full `key` once. |
-| `GET /keys` | List keys (prefix, scopes, usage, rate limit) and scope help. |
+| `POST /keys/quick` | One-call key setup for any type; optional body `{type, name, scopes, expiresInDays, rateLimitPerMinute}`. Returns `key`, `keyType`, `curlExample`, `env`, `explorerUrl`, `queryExample`, … |
+| `GET /keys/types` | Public list of key-type presets, scopes, limits, expiry and example paths. |
+| `GET /keys/types/{type}` | One key-type preset (aliases like `sharehub` → `v1` accepted). |
+| `POST /keys` | Create a key from a type or custom fields. Returns the full `key` once. |
+| `GET /keys` | List keys (prefix, keyType, scopes, usage, rate limit) and scope help. |
 | `GET /keys/me` | Show metadata for the key supplied on this request. |
-| `PATCH /keys/{id}` | Update `name`, `scopes`, `active`, `expiresInDays` or `rateLimitPerMinute`. |
+| `PATCH /keys/{id}` | Update `name`, `type`, `scopes`, `active`, `expiresInDays` or `rateLimitPerMinute`. |
 | `POST /keys/{id}/rotate` | Generate a new secret for the same key record; old secret stops working. |
 | `DELETE /keys/{id}` | Revoke/delete a key. |
-| `GET /setup` | Public quick-start metadata and key/auth/explorer URLs. |
+| `GET /setup` | Public quick-start metadata, key types and key/auth/explorer URLs. |
 
 Scope examples: `*` (everything), `raw:*` / `raw:read` / `raw:floorsheet`,
 `nepse:*` / `nepse:read` / `nepse:market`, `v2:*` / `v2:read` / `v2:market` /
