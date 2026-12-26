@@ -510,7 +510,19 @@ async def stocks_quotes_route(symbols: str | None = Query(default=None)):
 
 @router.get("/stocks/{symbol}")
 async def stock_detail_route(symbol: str):
-    return ok(await sec.stock_snapshot(symbol))
+    data = await sec.stock_snapshot(symbol)
+    try:
+        fund = await fundamentals_svc.company_fundamentals(symbol)
+        data["fundamentals"] = {
+            "asOf": fund.get("asOf"),
+            "periodCount": fund.get("periodCount"),
+            "latestPeriod": fund.get("latestPeriod"),
+            "metrics": fund.get("metrics"),
+            "availability": fund.get("availability"),
+        }
+    except Exception as exc:
+        data["fundamentals"] = {"available": False, "note": f"Latest fundamentals unavailable: {str(exc)[:120]}"}
+    return ok(data)
 
 
 @router.get("/stocks/{symbol}/quote")

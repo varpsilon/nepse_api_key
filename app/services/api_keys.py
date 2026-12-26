@@ -38,7 +38,7 @@ KEY_TYPES: dict[str, dict] = {
     "universal": {
         "type": "universal",
         "label": "Universal",
-        "description": "All endpoints (V1, V2, raw, batch, bundles, analytics) with no per-key rate limit.",
+        "description": "All endpoints (V1, V2, raw, batch, bundles, analytics) with no per-key minute or daily cap.",
         "scopes": ["*"],
         "rateLimitPerMinute": 0,
         "dailyLimit": 0,
@@ -49,7 +49,7 @@ KEY_TYPES: dict[str, dict] = {
     "standard": {
         "type": "standard",
         "label": "Standard",
-        "description": "All endpoints with a fair-use per-key rate limit of 180 requests/minute.",
+        "description": "All endpoints with fair-use caps: 180 requests/minute and 50,000/day.",
         "scopes": ["*"],
         "rateLimitPerMinute": 180,
         "dailyLimit": 50000,
@@ -60,7 +60,7 @@ KEY_TYPES: dict[str, dict] = {
     "v1": {
         "type": "v1",
         "label": "ShareHub V1 compatible",
-        "description": "ShareHub-compatible normalized API under /data/api/v1/nepse-data only.",
+        "description": "ShareHub-compatible normalized API under /data/api/v1/nepse-data only; 120/minute and 20,000/day.",
         "scopes": ["nepse:*"],
         "rateLimitPerMinute": 120,
         "dailyLimit": 20000,
@@ -71,7 +71,7 @@ KEY_TYPES: dict[str, dict] = {
     "v2": {
         "type": "v2",
         "label": "V2 analytics & streaming",
-        "description": "V2 root API: market, stocks, indices, brokers, floorsheet, screener, indicators, analytics and WebSockets.",
+        "description": "V2 root API: market, stocks, indices, brokers, floorsheet, screener, indicators, analytics and WebSockets; 120/minute and 20,000/day.",
         "scopes": ["v2:*"],
         "rateLimitPerMinute": 120,
         "dailyLimit": 20000,
@@ -82,7 +82,7 @@ KEY_TYPES: dict[str, dict] = {
     "raw": {
         "type": "raw",
         "label": "Raw datasets",
-        "description": "Raw pass-through datasets under /raw/{dataset} only.",
+        "description": "Raw pass-through datasets under /raw/{dataset} only; 120/minute and 20,000/day.",
         "scopes": ["raw:*"],
         "rateLimitPerMinute": 120,
         "dailyLimit": 20000,
@@ -93,7 +93,7 @@ KEY_TYPES: dict[str, dict] = {
     "research": {
         "type": "research",
         "label": "Research (30 days)",
-        "description": "All endpoints with a 120/min limit and automatic 30-day expiry.",
+        "description": "All endpoints with 120/minute, 5,000/day and automatic 30-day expiry.",
         "scopes": ["*"],
         "rateLimitPerMinute": 120,
         "dailyLimit": 5000,
@@ -104,7 +104,7 @@ KEY_TYPES: dict[str, dict] = {
     "trial": {
         "type": "trial",
         "label": "Trial (7 days)",
-        "description": "All endpoints with a 60/min limit and automatic 7-day expiry.",
+        "description": "All endpoints with 60/minute, 1,000/day and automatic 7-day expiry.",
         "scopes": ["*"],
         "rateLimitPerMinute": 60,
         "dailyLimit": 1000,

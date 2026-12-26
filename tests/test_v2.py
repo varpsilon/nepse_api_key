@@ -381,6 +381,49 @@ def test_v2_stock_trades_uses_floorsheet_ext(monkeypatch):
     assert out["count"] == 1
 
 
+def test_stock_detail_includes_profile_extras_and_fundamentals(v2_client, monkeypatch):
+    from app.services import fundamentals as fundamentals_svc
+
+    async def fake_snapshot(symbol):
+        return {
+            "symbol": symbol,
+            "name": "Test Corp",
+            "ltp": 120.0,
+            "fiftyTwoWeekHigh": 150.0,
+            "fiftyTwoWeekLow": 100.0,
+            "rangePositionPercent": 40.0,
+            "performanceValue": {"score": 1},
+            "faqs": [{"question": "q", "answer": "a"}],
+        }
+
+    async def fake_fundamentals(symbol, **kwargs):
+        return {
+            "asOf": "Q1, 083/084",
+            "periodCount": 4,
+            "latestPeriod": {"label": "Q1, 083/084", "values": {"eps": 12.3}},
+            "metrics": {"metrics": {"eps": 12.3, "roe": 11.0}},
+            "availability": {},
+        }
+
+    monkeypatch.setattr(sec, "stock_snapshot", fake_snapshot)
+    monkeypatch.setattr(fundamentals_svc, "company_fundamentals", fake_fundamentals)
+    r = v2_client.get("/stocks/TEST")
+    assert r.status_code == 200
+    d = r.json()["data"]
+    assert d["performanceValue"] == {"score": 1}
+    assert d["faqs"]
+    assert d["fundamentals"]["asOf"] == "Q1, 083/084"
+    assert d["fundamentals"]["metrics"]["metrics"]["roe"] == 11.0
+
+    async def broken_fundamentals(symbol, **kwargs):
+        raise RuntimeError("upstream down")
+
+    monkeypatch.setattr(fundamentals_svc, "company_fundamentals", broken_fundamentals)
+    r = v2_client.get("/stocks/TEST")
+    assert r.status_code == 200
+    assert r.json()["data"]["fundamentals"]["available"] is False
+
+
 def test_v2_batch_quotes_and_csv_exports(v2_client, monkeypatch):
     async def fake_quote(symbol):
         if symbol == "BAD":

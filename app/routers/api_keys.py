@@ -263,7 +263,8 @@ async def current_key(request: Request):
             "UNAUTHORIZED",
             "Provide a valid API key via X-Api-Key, Authorization: Bearer <key>, or ?api_key=<key>.",
         )
-    return ok(rec)
+    info = key_type_public(rec.get("keyType") or "custom")
+    return ok({**rec, "keyTypeInfo": info, "whatYouCanCall": info.get("description") if info else None})
 
 
 @router.patch("/keys/{key_id}")

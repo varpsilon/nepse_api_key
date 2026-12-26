@@ -250,11 +250,27 @@ async def stock_snapshot(symbol: str) -> dict:
             "allTimeLowAdjDate": info.get("allTimeLowAdjDate"),
             "average120Days": info.get("average120Days"),
             "average180Days": info.get("average180Days"),
+            "average120DaysAdj": info.get("average120DaysAdj"),
+            "average180DaysAdj": info.get("average180DaysAdj"),
             "fiftyTwoWeekHighAdj": info.get("fiftyTwoWeekHighAdj"),
             "fiftyTwoWeekLowAdj": info.get("fiftyTwoWeekLowAdj"),
+            "sectorCode": security.get("sectorCode"),
+            "netWorthBasePrice": security.get("netWorthBasePrice"),
+            "highRangeDpr": security.get("highRangeDpr"),
+            "performanceValue": info.get("performanceValue"),
+            "valuation": info.get("valuation"),
             "sectorContext": (profile or {}).get("sectorContext"),
+            "dividendRightShareData": (profile or {}).get("dividendRightShareData") or {},
+            "faqs": (profile or {}).get("faqs") or [],
+            "titles": (profile or {}).get("titles") or {},
             "lastDividend": ((profile or {}).get("dividendRightShareData") or {}).get("lastDividend"),
             "lastRightShare": ((profile or {}).get("dividendRightShareData") or {}).get("lastRightShare"),
+            "rangePositionPercent": (
+                round((snap.get("ltp") - snap.get("fiftyTwoWeekLow")) / (snap.get("fiftyTwoWeekHigh") - snap.get("fiftyTwoWeekLow")) * 100.0, 4)
+                if (snap.get("ltp") is not None and snap.get("fiftyTwoWeekHigh") is not None
+                    and snap.get("fiftyTwoWeekLow") is not None and snap.get("fiftyTwoWeekHigh") > snap.get("fiftyTwoWeekLow"))
+                else None
+            ),
             "session": {
                 "tradingDate": snap.get("businessDate") or date_str((profile or {}).get("todaysPriceData", {}).get("time")),
                 "lastUpdatedTime": snap.get("lastUpdatedTime"),
