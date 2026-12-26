@@ -132,12 +132,16 @@ def test_catalog_filters_and_detail(raw_client):
     assert r.json()["data"]["count"] == 43
 
 
-def test_explorer_served_at_root_and_explorer(raw_client):
-    for path in ("/", "/explorer"):
-        r = raw_client.get(path)
-        assert r.status_code == 200
-        assert r.headers["content-type"].startswith("text/html")
-        assert "Field" in r.text and "Request builder" in r.text
+def test_site_served_at_root_and_explorer_at_explorer(raw_client):
+    r = raw_client.get("/")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/html")
+    assert "Key forge" in r.text and "NEPSE Data API" in r.text and "/keys/quick" in r.text
+
+    r = raw_client.get("/explorer")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/html")
+    assert "Field" in r.text and "Request builder" in r.text
 
 
 # ------------------------------------------------------------- GET raw data ---

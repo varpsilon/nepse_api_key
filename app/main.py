@@ -27,6 +27,7 @@ from .services.raw_datasets import DATASETS
 from .services.api_keys import get_key_store
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
+_SITE_HTML = _STATIC_DIR / "site.html"
 _EXPLORER_HTML = _STATIC_DIR / "explorer.html"
 
 
@@ -109,6 +110,9 @@ def create_app() -> FastAPI:
     app.include_router(v2_router, prefix="/data/api/v2/nepse-data", include_in_schema=False)
 
     @app.get("/", include_in_schema=False)
+    async def home_site():
+        return FileResponse(_SITE_HTML, media_type="text/html; charset=utf-8")
+
     @app.get("/explorer", include_in_schema=False)
     async def explorer():
         return FileResponse(_EXPLORER_HTML, media_type="text/html; charset=utf-8")

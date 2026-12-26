@@ -51,7 +51,8 @@ docker compose up -d --build               # -> http://localhost:8000, broker ca
 ```
 
 Interactive docs: <http://localhost:8000/docs> · Health/stats: <http://localhost:8000/health>
-· Live dataset explorer: <http://localhost:8000/explorer> (also at `/`)
+· API key website + playground: <http://localhost:8000/>
+· Live dataset explorer: <http://localhost:8000/explorer>
 
 Smoke test all endpoints against a running server:
 
@@ -641,7 +642,8 @@ app/
   routers/bundles.py    /bundle/stock, /bundle/market, /bundle/everything
   routers/analytics.py  /analytics/indicators/{symbol}
   routers/_helpers.py   pagination helpers
-  static/explorer.html  Field Atlas browser UI served at / and /explorer
+  static/site.html       public API website: key forge, key types, live playground, quickstart
+  static/explorer.html  Field Atlas browser UI served at /explorer
   services/
     data.py             cached upstream fetchers
     raw_datasets.py     43-dataset registry, typed validation, catalog metadata
