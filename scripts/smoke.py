@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Live smoke test against a running local server.
+
+Usage:
+    .venv/bin/python scripts/smoke.py [base_url]
+
+Hits every documented endpoint, checks the ShareHub envelope and prints latencies.
+Requires network access to the upstream ShareHub public endpoints.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8000"
+PREFIX = "/data/api/v1/nepse-data"
+
+
+def call(path: str, expect: int = 200, timeout: int = 900):
+    url = BASE + path if path.startswith(("/health", "/data/")) else BASE + PREFIX + path
+    t = time.time()
+    req = urllib.request.Request(url)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            status = r.status
+            raw = r.read()
+    except urllib.error.HTTPError as e:
+        status = e.code
+        raw = e.read()
+    dt = time.time() - t
+    try:
+        body = json.loads(raw)
+    except Exception:
+        body = {"_raw": raw[:200].decode(errors="ignore")}
+    ok = status == expect
+    note = ""
+    if isinstance(body, dict):
+        if status == 200:
+            ok = ok and body.get("success") is True and "mask" in body
+            d = body.get("data")
+            if isinstance(d, list):
+                note = f"list[{len(d)}]"
+            elif isinstance(d, dict):
+                ks = list(d.keys())[:8]
+                note = f"dict keys={ks}"
+        else:
+            ok = ok and body.get("success") is False
+            note = f"code={body.get('code')} msg={str(body.get('message'))[:60]}"
+    print(f"{'OK ' if ok else 'FAIL'} {status:>3} {dt:7.2f}s {path[:80]:80s} {note}")
+    return ok, body, dt
+
+
+def main():
+    results = []
+    # health
+    results.append(call("/health")[0])
+    # P1
+    results.append(call("/market")[0])
+    results.append(call("/stock-prices")[0])
+    results.append(call("/stock-prices?symbol=NABIL")[0])
+    results.append(call("/sectors")[0])
+    results.append(call("/companies")[0])
+    # P2
+    results.append(call("/index-charts/NEPSE?time=1Y")[0])
+    results.append(call("/index-charts/BANKING?time=1M")[0])
+    results.append(call("/movers?duration=1w&type=gainers")[0])
+    results.append(call("/movers?duration=1m&type=losers")[0])
+    results.append(call("/stocks?sector=Commercial%20Banks&sortBy=turnover&order=desc&top=5")[0])
+    results.append(call("/high-low")[0])
+    results.append(call("/high-low/NABIL")[0])
+    results.append(call("/companies/NABIL")[0])
+    results.append(call("/financial-ratios")[0])
+    results.append(call("/financial-ratios/NABIL")[0])
+    results.append(call("/price-history/NABIL?time=6M")[0])
+    results.append(call("/announcements?Size=5&Type=Announcement")[0])
+    results.append(call("/dividends?Size=5&FiscalYear=2082")[0])
+    results.append(call("/holidays?year=2026")[0])
+    results.append(call("/public-offerings?Size=5&Type=Ipo")[0])
+    results.append(call("/heatmap")[0])
+    results.append(call("/index-contribution")[0])
+    results.append(call("/index-contribution?indexId=2")[0])
+    results.append(call("/price-volume")[0])
+    # P3
+    ok, body, _ = call("/floorsheet?size=5")
+    results.append(ok)
+    if isinstance(body, dict) and body.get("data", {}).get("lastId"):
+        cursor = body["data"]["lastId"]
+        results.append(call(f"/floorsheet?size=10&lastId={cursor}")[0])
+    results.append(call("/brokers")[0])
+    ok, body, _ = call("/broker-analysis?period=1D")
+    results.append(ok)
+    results.append(call("/broker-analysis/49?period=1D")[0])
+    results.append(call("/stock-broker-analysis?symbol=NABIL&period=1D")[0])
+    results.append(call("/broker-favourites?period=1D&rankBy=amount&broker=49")[0])
+    results.append(call("/active-brokers?period=1D&rankBy=turnover&top=5")[0])
+    # custom period (first cold call may take a while for 30D / 1Y)
+    for p in ("7D", "15D", "30D"):
+        results.append(call(f"/broker-analysis?period={p}")[0])
+    # error contracts
+    results.append(call("/index-charts/NEPSE?time=9Y", expect=400)[0])
+    results.append(call("/high-low/UNKNOWN_SYMBOL", expect=400)[0])
+    results.append(call("/stocks?sortBy=bogus", expect=400)[0])
+    results.append(call("/floorsheet?size=5000", expect=400)[0])
+    results.append(call("/my-ip")[0])
+
+    passed = sum(1 for r in results if r)
+    print(f"\n{passed}/{len(results)} checks passed")
+    return 0 if passed == len(results) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

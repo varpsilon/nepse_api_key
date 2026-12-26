@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+import asyncio
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from .config import get_settings
+from .errors import ApiError, UpstreamError
+from .timeutils import is_market_open, today_npt
+from .upstream import close_client
+from .cache import get_cache
+from .routers.nepse import router
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    task = asyncio.create_task(_warmup())
+    try:
+        yield
+    finally:
+        task.cancel()
+        await close_client()
+
+
+async def _warmup():
+    """Warm the most recent broker aggregation days in the background."""
+    settings = get_settings()
+    if settings.warm_days <= 0:
+        return
+    try:
+        await asyncio.sleep(2.5)
+        from .services.brokers import warm_period
+        await warm_period("30D", settings.warm_days)
+    except asyncio.CancelledError:
+        return
+    except Exception:
+        return
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    app = FastAPI(
+        title="NEPSE Data API (local, free, unlimited requests)",
+        description="Drop-in replacement for ShareHub NEPSE Data API — no key, no rate limits, no allow-list.",
+        version="1.0.0",
+        lifespan=lifespan,
+        docs_url="/docs",
+        redoc_url=None,
+        openapi_url="/openapi.json",
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.exception_handler(ApiError)
+    async def api_error_handler(request: Request, exc: ApiError):
+        return JSONResponse(status_code=exc.status, content=exc.to_dict())
+
+    @app.exception_handler(UpstreamError)
+    async def upstream_error_handler(request: Request, exc: UpstreamError):
+        return JSONResponse(status_code=exc.status, content=exc.to_dict())
+
+    @app.exception_handler(Exception)
+    async def unhandled_handler(request: Request, exc: Exception):
+        return JSONResponse(
+            status_code=500,
+            content={"success": False, "code": "INTERNAL_ERROR", "message": str(exc)[:200], "data": None, "mask": None},
+        )
+
+    app.include_router(router, prefix="/data/api/v1/nepse-data")
+
+    @app.get("/health", include_in_schema=False)
+    async def health():
+        c = get_cache().stats()
+        return {
+            "status": "ok",
+            "now": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "marketOpen": is_market_open(),
+            "cache": c,
+            "asOf": today_npt(),
+        }
+
+    return app
+
+
+app = create_app()

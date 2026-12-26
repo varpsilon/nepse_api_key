@@ -1,0 +1,265 @@
+# NEPSE Data API — free, self-hosted, unlimited
+
+A drop-in local replacement for the ShareHub Nepal **NEPSE Data API v1**
+(`https://sharehubnepal.com/data/api/v1/nepse-data/...`). No API key, no login,
+no IP allow-list, and **no local request limit**.
+
+It fetches ShareHub's own public website data (the same feed that powers
+sharehubnepal.com), caches it aggressively in memory (and daily broker
+aggregates on disk), and computes the premium endpoints (heatmap, index
+contribution, price-volume, broker analysis, …) from that public data.
+
+```
+GET http://localhost:8000/data/api/v1/nepse-data/market
+```
+
+Every response uses the ShareHub envelope:
+
+```json
+{
+  "success": true,
+  "code": "SUCCESS",
+  "message": "Fetched Successfully from Share Hub",
+  "data": { "…": "…" },
+  "mask": null
+}
+```
+
+`X-Api-Key` and `Authorization` headers are accepted (and ignored). The API is
+read-only, open CORS, and never rate-limits clients locally.
+
+---
+
+## Quick start
+
+```bash
+# 1. Python environment (the repo ships with .venv already; otherwise:)
+#    python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -r requirements.txt   # or: uv pip install --python .venv/bin/python -r requirements.txt
+
+# 2. Run
+./run.sh                                    # -> http://0.0.0.0:8000
+# or
+.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+Docker:
+
+```bash
+docker compose up -d --build               # -> http://localhost:8000, broker cache in a volume
+```
+
+Interactive docs: <http://localhost:8000/docs> · Health/stats: <http://localhost:8000/health>
+
+Smoke test all endpoints against a running server:
+
+```bash
+.venv/bin/python scripts/smoke.py http://127.0.0.1:8000
+```
+
+Unit tests (no network needed):
+
+```bash
+.venv/bin/python -m pytest -q
+```
+
+---
+
+## Endpoint reference
+
+Base URL: `/data/api/v1/nepse-data`
+
+### Package 1 — Essential
+
+| Endpoint | Parameters | `data` shape |
+|---|---|---|
+| `GET /market` | — | `{marketStatus, asOf, marketSummary, stockSummary, indices, subIndices, topGainers, topLosers, topTurnover, topTradedShares, topTransactions, demand, supply, liveCompanyData}` |
+| `GET /stock-prices` | `symbol` (optional) | List of active equities, or one object when `symbol` is given. Fields: `symbol, name, sector, sectorId, ltp, previousClose, open, high, low, change, changePercent, volume, turnover, transactions, marketCap, floatCap, eps, peRatio, bookValue, pricePerBookValue, oneYearYield, netProfit, paidUpCapital, fiftyTwoWeekHigh, fiftyTwoWeekLow, iconUrl, lastUpdatedTime, …` |
+| `GET /sectors` | — | List of 13 sector indices: `symbol, indexId, sectorId, name, sector, currentValue, change, changePercent, stockCount, advances, declines, unchanged, turnover, volume, transactions, marketCap` |
+| `GET /companies` | — | List of 540 companies: `id, symbol, name, sectorId, sector, nepseId, website, email, imageUrl, contactNumbers, registrationNumber, activeStatus, listedShares, paidUpCapital, faceValue, marketCap, floatCap, eps, peRatio, ltp` |
+
+### Package 2 — Professional
+
+| Endpoint | Parameters | `data` shape |
+|---|---|---|
+| `GET /index-charts/{symbol}` | `time`: `1W,1M,3M,6M,1Y,5Y,ALL` (default `1Y`) | `{symbol, name, isSubIndex, indexId, time, asOf, count, rows:[{date, open, high, low, close, volume, transactions, turnover, change, changePercent}]}` — rows oldest → newest |
+| `GET /movers` | `duration`: `2d,3d,5d,7d,1w,1m,3m,4m,6m,1y` (default `1w`); `type`: `gainers,losers` (default `gainers`) | `{duration, type, date, content:[{symbol, name, iconUrl, pointChange, percentChange, lastTradedPrice, sector, lastUpdatedTime, previousUpdatedTime}]}` |
+| `GET /stocks` | `sector` (name/sector/symbol, case-insensitive), `sectorId`, `sortBy` (`ltp, change, changePercent, turnover, volume, transactions, eps, pe, bookValue, pbv, netProfit, marketCap, paidUpCapital`), `order` (`asc,desc`, default `desc` with `sortBy`), `top` (1–1000) | List of active equities with `ltp, previousClose, open, high, low, change, changePercent, turnover, volume, transactions, eps, pe, bookValue, pbv, netProfit, marketCap, paidUpCapital, fiftyTwoWeekHigh, fiftyTwoWeekLow, oneYearYield, floatCap, iconUrl, lastUpdatedTime, sector, sectorId`. No `sortBy` → sorted by symbol. Nulls in the sort column always go last. |
+| `GET /high-low` | — | List of stocks with `date, symbol, name, logo, fiftyTwoWeekHigh, fiftyTwoWeekLow, lastTradedPrice, previousClose, change, changePercentage` |
+| `GET /high-low/{symbol}` | `symbol` | `{date, symbol, name, logo, fiftyTwoWeekHigh, fiftyTwoWeekLow, lastTradedPrice, previousClose, change, changePercentage, allTimeHigh, allTimeHighDate, allTimeLow, allTimeLowDate}` |
+| `GET /companies/{symbol}` | `symbol` | Rich profile: ownership split (`listedShares, publicShares, promoterShares, localShares`), capital (`paidUpCapital, faceValue, marketCap, floatCap`), registered details (`website, email, description, registrationNumber, contactNumbers`), `listingDate`, 52-week/all-time ranges, live price, ratios, `performanceValue`, `valuation`, `sectorContext`, `dividendRightShareData`, `faqs` |
+| `GET /financial-ratios` | — | List of active equities: `symbol, name, sector, sectorId, ltp, eps, pe, bookValue, pbv, oneYearYield, netProfit, marketCap, paidUpCapital, floatCap, fiscalYear, fundamentalPeriod, iconUrl` |
+| `GET /financial-ratios/{symbol}` | `symbol` | Latest reported values: `eps, peRatio, bookValue, pricePerBookValue, oneYearYield, netProfit, netDpsProfit, operatingProfit, distributableProfit, roe, roa, dps, netWorth, paidUpCapital, marketCap, fiscalYear, quarter, isAnnualReport, publishedDate, reportLabel, pe, pbv, valuation, performanceValue, latestValues` |
+| `GET /price-history/{symbol}` | `time`: `1W,1M,3M,6M,1Y,5Y,ALL` (default `ALL`) | `{symbol, time, asOf, count, rows:[{date, open, high, low, close, volume, transactions, turnover, change, changePercent, averageTradedPrice, fiftyTwoWeekHigh, fiftyTwoWeekLow}]}` — oldest → newest |
+| `GET /announcements` | `Symbol, IsEvent, Type, Category, Source, DateFrom, DateTo, Page, Size` | Paged: `{content, pageIndex, pageSize, totalItems, totalPages, hasPrevious, hasNext}` |
+| `GET /dividends` | `FiscalYear, Symbol, ListedStocksOnly, SectorId, InstrumentId, IsPromoter, Search, OrderBy, Order, Page, Size` | Paged |
+| `GET /holidays` | `year` (default current year) | `{year, count, holidays:[{id, date, description, isActive}]}` |
+| `GET /public-offerings` | `For, Type, Symbol, Search, OrderBy, Order, Page, Size` | Paged |
+| `GET /heatmap` | — | `{date, asOf, sectors:[{symbol, indexId, sectorId, name, sector, currentValue, change, changePercent, stockCount, advances, declines, unchanged, turnover, volume, transactions, marketCap, stocks:[{symbol, name, iconUrl, ltp, change, changePercent, turnover, volume, transactions, marketCap, fiftyTwoWeekHigh, fiftyTwoWeekLow}]}], totals:{stockCount, volume, turnover, marketCap}}` |
+| `GET /index-contribution` | `date` (YYYY-MM-DD, default latest), `indexId` (1–17 from `/sectors` `indexId`, default 1 = NEPSE) | `{date, symbol, name, isSector, currentValue, change, changePercent, turnover, positiveContributors:{stocks:[…], sectors:[…]}, negativeContributors:{stocks:[…], sectors:[…]}}` |
+| `GET /price-volume` | — | `{asOf, previousDate, rows:[{symbol, name, sector, ltp, previousClose, change, changePercent, volume, turnover, transactions, marketCap, previousVolume, previousTurnover, previousTransactions, volumeChange, volumeChangePercent}]}` |
+
+Boolean parameters (`IsEvent`, `ListedStocksOnly`, `IsPromoter`) accept
+`true`/`false` (case-insensitive). Paged endpoints validate `Page ≥ 1`,
+`Size` 1–500, `Order ∈ {asc, desc}`.
+
+### Package 3 — Complete
+
+| Endpoint | Parameters | `data` shape |
+|---|---|---|
+| `GET /floorsheet` | `lastId` (contractId of the last trade you already have), `size` 1–2000 (default 200) | `{date, content:[{contractId, symbol, name, iconUrl, contractQuantity, contractRate, contractAmount, buyerMemberId, sellerMemberId, buyerBrokerName, sellerBrokerName, businessDate, tradeTime}], pageIndex, pageSize, totalItems, totalPages, lastId, hasNext, hasPrevious, totalAmount, totalQty}` — newest first; pass `data.lastId` to get the next (older) page |
+| `GET /brokers` | — | List of 92 brokers: `id, code, name, address, website, imageUrl, tmsUrl, slug, brokerContacts, totalBranches, averageRating, totalRatings, averageShareTransferDays, averageCashDepositDays, thirtyDaysTurnover, latestTurnover` |
+| `GET /broker-analysis` | `period`: `1D,7D,15D,30D,1Y` (default `1D`) | `{period, asOf, tradingDays, totalTrades, totalAmount, totalQuantity, totalBrokers, brokers:[{rank, code, name, buyQuantity, sellQuantity, buyAmount, sellAmount, buyTransactions, sellTransactions, totalQuantity, totalAmount, totalTransactions, netQuantity, netAmount, averageBuyRate, averageSellRate, buyQuantityPercent, sellQuantityPercent, buyAmountPercent, sellAmountPercent}]}` |
+| `GET /broker-analysis/{broker}` | `broker` = member code; `period` | `{broker, name, period, asOf, tradingDays, totalTrades, totalAmount, totalQuantity, totals:{…}, stocks:[{symbol, name, buyQuantity, sellQuantity, buyAmount, sellAmount, buyTransactions, sellTransactions, netQuantity, netAmount, averageBuyRate, averageSellRate}]}` |
+| `GET /stock-broker-analysis` | `symbol`; `period` | `{symbol, name, period, asOf, totalQuantity, totalAmount, totalTrades, brokers:[{code, name, buyQuantity, sellQuantity, buyAmount, sellAmount, buyTransactions, sellTransactions, totalQuantity, totalAmount, totalTransactions, netQuantity, netAmount, averageBuyRate, averageSellRate, buyQuantityPercent, sellQuantityPercent, buyAmountPercent, sellAmountPercent}]}` |
+| `GET /broker-favourites` | `period`; `rankBy`: `amount,quantity` (default `amount`); `broker` (optional member code) | `{period, asOf, rankBy, broker, brokers:[{code, name, rankBy, period, asOf, stocks:[{symbol, name, buyQuantity, sellQuantity, buyAmount, sellAmount, totalQuantity, totalAmount, rankValue}]}]}` — top 5 stocks per broker |
+| `GET /active-brokers` | `period`; `rankBy`: `turnover,transactions` (default `turnover`); `top` 1–100 (default 10) | `{period, asOf, rankBy, top, brokers:[{rank, rankValue, code, name, …broker totals…}]}` |
+| `GET /my-ip` | — | `{ip}` — the caller's address (from proxy headers when present) |
+
+`GET /health` (outside the prefix) reports cache stats and a market-hours
+heuristic.
+
+---
+
+## How computed endpoints work
+
+| Endpoint(s) | Source |
+|---|---|
+| `/market`, `/stock-prices`, `/stocks`, `/movers`, `/announcements`, `/dividends`, `/holidays`, `/public-offerings`, `/high-low`, `/brokers`, `/financial-ratios` | ShareHub public data endpoints (cached, normalised names) |
+| `/index-charts`, `/price-history`, `/companies/{symbol}`, `/high-low/{symbol}`, `/index-contribution` | ShareHub public index/price history + RSC page payloads |
+| `/sectors`, `/heatmap` | Market home indices (`subIndices`) + live mini-screener equities for breadth, turnover and market cap |
+| `/price-volume` | Latest session changes/volume vs. the previous trading day's floorsheet volume (aggregated per symbol) |
+| `/floorsheet` | Public v1 floorsheet API (500 trades/page) with a contractId cursor; binary-searches the page for `lastId` and slices exactly `size` rows (up to 2000) |
+| `/broker-analysis*`, `/stock-broker-analysis`, `/broker-favourites`, `/active-brokers` | Aggregated from every trade in the public floorsheets for the selected trading days (`1D` = latest session, `7D/15D/30D` = last N trading days, `1Y` = trading days within 365 days before the latest session). Daily aggregates and per-broker/stock breakdowns are persisted as compact JSON under `NEPSE_CACHE_DIR/broker/`. |
+
+### Broker-analysis warm-up and first-call latency
+
+Broker analysis is the only expensive part: one trading day is ~76 floorsheet
+pages (~42 000 trades). On startup the server warms the latest
+`NEPSE_WARM_DAYS` (default 30) trading days in the background (takes roughly a
+minute the first time, then reuses cached files). After warm-up:
+
+* `1D`, `7D`, `15D`, `30D` respond from cache in milliseconds–seconds;
+* the first `1Y` call fetches ~200 more days (~15 000 small requests) and can
+  take several minutes on a cold cache; subsequent calls are instant.
+
+The on-disk cache survives restarts. Delete `.cache/nepse_api/broker/` to
+rebuild (or lower `NEPSE_WARM_DAYS` / set it to `0` to disable warm-up).
+`GET /health` reports cache entries/hits.
+
+---
+
+## Caching & efficiency
+
+* **Fresh TTL**: 20 s during NEPSE trading hours (Sun–Thu 11:00–15:00 NPT),
+  300 s when closed. Historical data uses a longer TTL (`NEPSE_HISTORY_TTL`).
+* **Single-flight**: concurrent requests for the same key share one upstream
+  fetch (per-key async lock).
+* **Stale fallback**: if the upstream fails, the last cached value is returned
+  instead of an error.
+* **Shared snapshot**: `/stock-prices`, `/stocks`, `/sectors`, `/financial-ratios`,
+  `/heatmap`, `/price-volume` all reuse the same cached mini-screener snapshot;
+  `/market`, `/sectors`, `/heatmap` share the home snapshot; `/index-charts`,
+  `/price-history` reuse per-index / per-symbol histories.
+* **Bounded upstream concurrency** (`NEPSE_UPSTREAM_CONCURRENCY`, default 24)
+  with retries/backoff on 429/5xx and browser headers (Cloudflare-friendly).
+
+Even though clients are not rate-limited locally, upstream is a free public
+service: polling faster than the fresh TTL returns the same cached data.
+Please be considerate.
+
+---
+
+## Configuration (`.env` or environment)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `NEPSE_UPSTREAM_HOST` | `https://sharehubnepal.com` | Upstream base host |
+| `NEPSE_UPSTREAM_UA` | Chrome UA | User-Agent sent upstream (ShareHub is behind Cloudflare; a browser UA is required) |
+| `NEPSE_UPSTREAM_TIMEOUT` | `40` | Per-request timeout (s) |
+| `NEPSE_UPSTREAM_RETRIES` | `3` | Attempts per upstream request |
+| `NEPSE_UPSTREAM_CONCURRENCY` | `24` | Max concurrent upstream requests |
+| `NEPSE_FANOUT_CONCURRENCY` | `10` | Per-day page fan-out limit |
+| `NEPSE_FRESH_TTL_OPEN` / `NEPSE_FRESH_TTL_CLOSED` | `20` / `300` | Live-data TTL (s) |
+| `NEPSE_HISTORY_TTL` | `600` | Historical/snapshot TTL (s) |
+| `NEPSE_DISK_CACHE` / `NEPSE_CACHE_DIR` | `1` / `.cache/nepse_api` | Broker aggregate persistence |
+| `NEPSE_WARM_DAYS` | `30` | Recent trading days warmed at startup (`0` disables) |
+| `NEPSE_CORS_ALLOW_ORIGINS` | `*` | Allowed origins (comma separated) |
+| `NEPSE_HOST` / `NEPSE_PORT` | `0.0.0.0` / `8000` | Bind address for `run.sh` |
+
+---
+
+## Error codes
+
+Same envelope with `success: false`, HTTP status and `code`:
+
+* `400 INVALID_TIME` — bad `time`/`duration`/`period` value
+* `400 INVALID_SORT` — bad `sortBy`, `order`, `rankBy`, `Order`
+* `400 INVALID_SYMBOL` — unknown symbol / index / broker code / indexId
+* `400 INVALID_DATE` — bad date or no data for the requested date
+* `400 INVALID_PARAM` — other invalid query params (boolean, page, size, top …)
+* `404 NOT_FOUND` — missing resource
+* `503 UPSTREAM_*` — upstream unavailable and nothing cached (e.g. `UPSTREAM_CONNECT`, `UPSTREAM_500`)
+
+---
+
+## Notes, choices and limitations
+
+* **Unofficial upstream.** The paid API documents endpoints and parameters, but
+  not response schemas. Shapes above are designed from the documented
+  descriptions and ShareHub's own public fields. Method/parameter names follow
+  the documentation; list/chart payloads use self-describing objects (`rows`,
+  `content`, `{…}`) as listed above.
+* **Universe for stock endpoints.** `/stock-prices`, `/stocks` and
+  `/financial-ratios` operate on *active equities* (mini-screener rows with
+  `activeStatus == "A"` and `instrumentType == "Equity"`, 469 stocks at the
+  time of writing). `/companies` and `/brokers` include all listed companies /
+  all licensed brokers. `/floorsheet` covers the latest trading session only
+  (as documented) and requires no date parameter.
+* **Row order.** Chart histories (`/index-charts`, `/price-history`) return
+  rows oldest → newest. `/floorsheet` returns newest → oldest (matching cursor
+  `lastId`). Histories are filtered against the current date for `1W…5Y`;
+  note "current date" can be a closed day/weekend and still includes the last
+  session.
+* **Broker totals.** For each broker/member, `buyQuantity/buyAmount/buyTransactions`
+  and `sellQuantity/sellAmount/sellTransactions` are independent sums;
+  `totalAmount` is `buyAmount + sellAmount` ("buy + sell amount" as the docs
+  describe the ranking), and `net*` = buy − sell. A broker trading with itself
+  appears on both sides. `totalAmount` for a period in `broker-analysis` is the
+  market's traded value (each trade counted once).
+* **`sector` filter** accepts the sector name ("Commercial Banks"), the sector
+  index name ("Banking") or the index symbol ("BANKING"), case-insensitively.
+* **`/floorsheet` cursor.** Trades are ordered by descending `contractId`.
+  Passing `lastId` returns trades with a smaller `contractId`; the response's
+  `lastId` is the cursor for the next call (or `null` when the page is empty).
+* **`/price-volume`** compares the latest session with the previous trading
+  day's floorsheet-derived volume. It does not require a paid endpoint.
+* **Dependencies on ShareHub's public endpoints.** They are undocumented and can
+  change without notice; if something moves, update `app/services/data.py`.
+  This project is not affiliated with ShareHub Nepal.
+
+---
+
+## Project layout
+
+```
+app/
+  main.py               FastAPI app, lifespan warm-up, error handlers, /health
+  config.py             env settings
+  cache.py              async TTL cache: single-flight + stale fallback
+  upstream.py           httpx client (browser headers, retries, concurrency cap)
+  rsc.py                React Server Component payload extraction
+  validation.py         query param validation helpers
+  envelope.py, errors.py, timeutils.py, validation.py
+  routers/nepse.py      all /data/api/v1/nepse-data endpoints
+  services/
+    data.py             cached upstream fetchers
+    brokers.py          floorsheet -> daily & period broker aggregates (disk cache)
+    floorsheet_service.py contractId cursor pagination
+    profile.py          company profile merger (RSC + mini screener + company list)
+    charts.py / charts_resp.py  time windows & chart payloads
+    endpoints.py, ref_data.py   small shaping helpers
+scripts/smoke.py        live end-to-end smoke test
+tests/                  unit + API tests (no network)
+Dockerfile, docker-compose.yml, run.sh, requirements.txt, .env.example
+```

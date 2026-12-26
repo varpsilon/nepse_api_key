@@ -1,0 +1,15 @@
+services:
+  nepse-api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      NEPSE_CACHE_DIR: /data/cache
+      NEPSE_WARM_DAYS: "30"
+      NEPSE_UPSTREAM_CONCURRENCY: "24"
+    volumes:
+      - nepse_cache:/data
+    restart: unless-stopped
+
+volumes:
+  nepse_cache:
