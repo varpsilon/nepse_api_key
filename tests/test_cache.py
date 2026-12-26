@@ -47,6 +47,24 @@ async def test_cache_stale_fallback_on_error():
 
 
 @pytest.mark.asyncio
+async def test_cache_bounded_lru_eviction():
+    c = Cache(max_entries=3)
+    for i in range(4):
+        c.put(f"k{i}", i, ttl=60)
+    # k0 was least recently used and got evicted; k1..k3 remain
+    assert c.get_stale("k0") is None
+    assert c.get_stale("k3") == 3
+    # a hit refreshes recency: touching k1 makes k2 the next eviction target
+    async def f():
+        return 1
+    assert await c.get("k1", f, ttl=60, now=1.0) == 1
+    c.put("k4", 4, ttl=60)
+    assert c.get_stale("k2") is None
+    assert c.get_stale("k1") == 1
+    assert c.stats()["entries"] == 3
+
+
+@pytest.mark.asyncio
 async def test_cache_raises_without_stale():
     c = Cache()
 

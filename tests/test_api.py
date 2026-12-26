@@ -9,6 +9,13 @@ FAKE_ROWS = [{
     "pricePerBookValue": 2.0, "eps": 5.0, "netProfit": 1000, "paidUpCapital": 5000,
     "fiftyTwoWeekHigh": 200, "fiftyTwoWeekLow": 50, "activeStatus": "A", "instrumentType": "Equity",
     "iconUrl": "x", "lastUpdatedTime": "2026-12-23T14:59:59",
+}, {
+    "symbol": "LIFE", "name": "Life Corp", "sector": "Life Insurance", "sectorId": 2,
+    "ltp": 200.0, "change": -1.0, "changePercent": -0.5, "turnover": 500.0, "volume": 50,
+    "transactions": 5, "marketCap": 50000, "peRatio": 10.0, "bookValue": 100.0,
+    "pricePerBookValue": 2.0, "eps": 8.0, "netProfit": 500, "paidUpCapital": 2500,
+    "fiftyTwoWeekHigh": 300, "fiftyTwoWeekLow": 80, "activeStatus": "A", "instrumentType": "Equity",
+    "iconUrl": "y", "lastUpdatedTime": "2026-12-23T14:59:59",
 }]
 
 FAKE_MOVERS = {
@@ -34,7 +41,11 @@ def client(monkeypatch):
         return {
             "marketStatus": {"status": "CLOSE", "time": "2026-12-23T15:00:00Z"},
             "marketSummary": [], "stockSummary": {"advanced": 1, "declined": 2, "unchanged": 3},
-            "indices": [], "subIndices": [],
+            "indices": [],
+            "subIndices": [
+                {"symbol": "BANKING", "name": "Banking", "sector": "Commercial Banks"},
+                {"symbol": "LIFEINSU", "name": "Life Insurance", "sector": "Life Insurance"},
+            ],
             "topGainers": [], "topLosers": [], "topTurnover": [], "topTradedShares": [], "topTransactions": [],
             "demand": [], "supply": [], "liveCompanyData": [],
         }
@@ -113,6 +124,34 @@ def test_stocks_sort_and_top(client):
     r = client.get("/data/api/v1/nepse-data/stocks?sortBy=ltp&order=asc&top=5")
     assert r.status_code == 200
     assert r.json()["data"][0]["symbol"] == "TEST"
+
+
+def test_stocks_sector_filter_aliases(client):
+    # sector name, sub-index name and sub-index symbol all work (case-insensitive)
+    for q in ("Commercial%20Banks", "Banking", "BANKING", "banking"):
+        r = client.get(f"/data/api/v1/nepse-data/stocks?sector={q}")
+        assert r.status_code == 200
+        syms = [s["symbol"] for s in r.json()["data"]]
+        assert syms == ["TEST"], q
+    for q in ("LIFEINSU", "Life%20Insurance", "life%20insurance", "lifeinsu", "LIFEINSURANCE"):
+        r = client.get(f"/data/api/v1/nepse-data/stocks?sector={q}")
+        assert r.status_code == 200
+        syms = [s["symbol"] for s in r.json()["data"]]
+        assert syms == ["LIFE"], q
+    r = client.get("/data/api/v1/nepse-data/stocks?sector=NOPE")
+    assert r.status_code == 200
+    assert r.json()["data"] == []
+
+
+def test_broker_code_zero_padded(client):
+    r = client.get("/data/api/v1/nepse-data/broker-analysis/049?period=1D")
+    assert r.status_code == 200
+    assert r.json()["data"]["broker"] == "49"
+    r = client.get("/data/api/v1/nepse-data/broker-favourites?period=1D&broker=049")
+    assert r.status_code == 200
+    d = r.json()["data"]
+    assert d["broker"] == "49"
+    assert d["brokers"][0]["code"] == "49"
 
 
 def test_movers_validation(client):

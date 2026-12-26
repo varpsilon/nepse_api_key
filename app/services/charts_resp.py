@@ -1,10 +1,8 @@
 """Chart response builders."""
 from __future__ import annotations
 
-from typing import Any
-from .charts import (filter_window, rows_to_chart_json, normalize_time_window, TIME_RANGES)
+from .charts import filter_window, rows_to_chart_json, normalize_time_window
 from .data import index_history, price_history
-from .profile import company_profile_data
 
 
 async def build_index_charts(symbol: str, time: str | None) -> dict:

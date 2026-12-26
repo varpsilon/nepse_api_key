@@ -140,8 +140,17 @@ pages (~42 000 trades). On startup the server warms the latest
 minute the first time, then reuses cached files). After warm-up:
 
 * `1D`, `7D`, `15D`, `30D` respond from cache in milliseconds–seconds;
-* the first `1Y` call fetches ~200 more days (~15 000 small requests) and can
-  take several minutes on a cold cache; subsequent calls are instant.
+* the first `1Y` call fetches ~200 more days (~15 000 small requests, ~4 GB of
+  JSON) and can take 5–15 minutes on a completely cold cache depending on
+  upstream speed; subsequent calls are served from the period cache instantly
+  (after a restart, the first 1Y call rebuilds the merged view from the
+  on-disk daily aggregates in ~20 s for 230 trading days).
+  While it runs, 1D–30D requests continue to be served from cache. Memory stays
+  bounded: historical floorsheet pages bypass the shared cache and are folded
+  into each day's aggregate as they arrive, only the 45 most recent daily
+  aggregates stay in RAM, and the in-memory cache evicts least-recently-used
+  entries beyond `NEPSE_CACHE_MAX_ENTRIES` (a full 230-day 1Y load peaked at
+  ~0.4 GB RSS in testing, with warm 1Y calls served in milliseconds).
 
 The on-disk cache survives restarts. Delete `.cache/nepse_api/broker/` to
 rebuild (or lower `NEPSE_WARM_DAYS` / set it to `0` to disable warm-up).
@@ -182,6 +191,7 @@ Please be considerate.
 | `NEPSE_FANOUT_CONCURRENCY` | `10` | Per-day page fan-out limit |
 | `NEPSE_FRESH_TTL_OPEN` / `NEPSE_FRESH_TTL_CLOSED` | `20` / `300` | Live-data TTL (s) |
 | `NEPSE_HISTORY_TTL` | `600` | Historical/snapshot TTL (s) |
+| `NEPSE_CACHE_MAX_ENTRIES` | `4096` | In-memory cache entry cap (least-recently-used entries evicted first) |
 | `NEPSE_DISK_CACHE` / `NEPSE_CACHE_DIR` | `1` / `.cache/nepse_api` | Broker aggregate persistence |
 | `NEPSE_WARM_DAYS` | `30` | Recent trading days warmed at startup (`0` disables) |
 | `NEPSE_CORS_ALLOW_ORIGINS` | `*` | Allowed origins (comma separated) |
@@ -221,6 +231,9 @@ Same envelope with `success: false`, HTTP status and `code`:
   `lastId`). Histories are filtered against the current date for `1W…5Y`;
   note "current date" can be a closed day/weekend and still includes the last
   session.
+* **Broker codes.** `/broker-analysis/{broker}` and `/broker-favourites?broker=`
+  accept zero-padded codes (`049` resolves to `49`); responses use the
+  canonical code from `/brokers`.
 * **Broker totals.** For each broker/member, `buyQuantity/buyAmount/buyTransactions`
   and `sellQuantity/sellAmount/sellTransactions` are independent sums;
   `totalAmount` is `buyAmount + sellAmount` ("buy + sell amount" as the docs
@@ -249,16 +262,16 @@ app/
   cache.py              async TTL cache: single-flight + stale fallback
   upstream.py           httpx client (browser headers, retries, concurrency cap)
   rsc.py                React Server Component payload extraction
-  validation.py         query param validation helpers
   envelope.py, errors.py, timeutils.py, validation.py
   routers/nepse.py      all /data/api/v1/nepse-data endpoints
+  routers/_helpers.py   pagination helpers
   services/
     data.py             cached upstream fetchers
     brokers.py          floorsheet -> daily & period broker aggregates (disk cache)
     floorsheet_service.py contractId cursor pagination
     profile.py          company profile merger (RSC + mini screener + company list)
     charts.py / charts_resp.py  time windows & chart payloads
-    endpoints.py, ref_data.py   small shaping helpers
+    endpoints.py        small shaping helpers
 scripts/smoke.py        live end-to-end smoke test
 tests/                  unit + API tests (no network)
 Dockerfile, docker-compose.yml, run.sh, requirements.txt, .env.example

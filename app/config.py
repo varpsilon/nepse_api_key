@@ -55,6 +55,7 @@ class Settings:
     fresh_ttl_closed: int = _getint("NEPSE_FRESH_TTL_CLOSED", 300)
     history_ttl: int = _getint("NEPSE_HISTORY_TTL", 600)
 
+    cache_max_entries: int = _getint("NEPSE_CACHE_MAX_ENTRIES", 4096)
     disk_cache: bool = _getbool("NEPSE_DISK_CACHE", True)
     cache_dir: str = os.getenv("NEPSE_CACHE_DIR", ".cache/nepse_api")
     warm_days: int = _getint("NEPSE_WARM_DAYS", 30)

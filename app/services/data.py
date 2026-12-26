@@ -13,7 +13,7 @@ from urllib.parse import urlencode
 
 from ..config import get_settings
 from ..cache import get_cache
-from ..errors import ApiError, UpstreamError
+
 from ..timeutils import is_market_open, today_npt
 from ..upstream import get_json, get_text, unwrap_data
 from ..rsc import extract_initial_data, extract_company_payload
@@ -356,26 +356,37 @@ async def index_contribution(date: str | None, index_id: int | None) -> dict | N
 
 # ----------------------------------------------------------- price-volume ----
 
+def _parse_floorsheet(d: Any) -> dict:
+    fs = d.get("floorsheets", d) if isinstance(d, dict) else {}
+    if isinstance(fs, dict):
+        return {
+            "content": fs.get("content", []) or [],
+            "totalElements": fs.get("totalElements", 0),
+            "totalPages": fs.get("totalPages", 0),
+            "totalAmount": d.get("totalAmount"),
+            "totalQty": d.get("totalQty"),
+            "totalTrades": d.get("totalTrades"),
+        }
+    return {"content": [], "totalElements": 0, "totalPages": 0, "totalAmount": 0, "totalQty": 0, "totalTrades": 0}
+
+
+async def _fetch_floorsheet_page(date: str, page: int, page_size: int = 500) -> dict:
+    s = get_settings()
+    d = await get_json(s.vH + "/floorsheet", {"page": page, "pageSize": page_size, "date": date}, label="floorsheet")
+    return _parse_floorsheet(d)
+
+
 async def floorsheet_volume_by_symbol(date: str) -> dict[str, dict]:
-    """Aggregate quantity/turnover per symbol for a day — used for price-volume + broker analysis."""
+    """Aggregate quantity/turnover per symbol for a day — used by price-volume."""
     key = f"day-volume:{date}"
 
     async def fetch():
-        page0 = await floorsheet_page(date, 0, 500)
-        pages = [page0]
-        total_pages = page0.get("totalPages") or 0
-        if total_pages > 1:
-            sem = asyncio.Semaphore(get_settings().fanout_concurrency)
-
-            async def extra(i: int):
-                async with sem:
-                    return await floorsheet_page(date, i, 500)
-
-            extras = await asyncio.gather(*[extra(i) for i in range(1, total_pages)])
-            pages.extend(extras)
+        page0 = await _fetch_floorsheet_page(date, 0, 500)
+        total_pages = int(page0.get("totalPages") or 0)
         totals: dict[str, dict] = {}
-        for p in pages:
-            for row in p.get("content", []):
+
+        def add_rows(rows: list[dict]) -> None:
+            for row in rows:
                 sym = str(row.get("stockSymbol") or row.get("symbol") or "").upper()
                 if not sym:
                     continue
@@ -383,34 +394,33 @@ async def floorsheet_volume_by_symbol(date: str) -> dict[str, dict]:
                 t["volume"] += int(row.get("contractQuantity") or 0)
                 t["turnover"] += float(row.get("contractAmount") or 0.0)
                 t["transactions"] += 1
+
+        add_rows(page0.get("content") or [])
+        if total_pages > 1:
+            sem = asyncio.Semaphore(get_settings().fanout_concurrency)
+
+            async def extra(i: int):
+                async with sem:
+                    p = await _fetch_floorsheet_page(date, i, 500)
+                    add_rows(p.get("content") or [])
+                    # page is dropped right after folding into totals (no cached pages)
+
+            await asyncio.gather(*[extra(i) for i in range(1, total_pages)])
         return totals
 
     ttl = fresh_ttl() if date == today_npt() else 3600
-    result = await get_cache().get(key, fetch, ttl)
-    # drop the raw per-page cache for historical days after aggregating
-    if date != today_npt():
-        try:
-            page0 = await floorsheet_page(date, 0, 500)
-            total_pages = int(page0.get("totalPages") or 0)
-            for pi in range(max(total_pages, 1)):
-                get_cache().delete(f"floor:{date}:{pi}:500")
-        except Exception:
-            pass
-    return result
+    return await get_cache().get(key, fetch, ttl)
 
 
 # ---------------------------------------------------------- floorsheet ----
 
-async def floorsheet_page(date: str, page: int, page_size: int = 500) -> list[dict]:
-    s = get_settings()
+async def floorsheet_page(date: str, page: int, page_size: int = 500, *, use_cache: bool = True) -> dict:
+    if not use_cache:
+        return await _fetch_floorsheet_page(date, page, page_size)
     ttl = fresh_ttl() if date == today_npt() else 3600
 
     async def fetch():
-        d = await get_json(s.vH + "/floorsheet", {"page": page, "pageSize": page_size, "date": date}, label="floorsheet")
-        fs = d.get("floorsheets", d) if isinstance(d, dict) else {}
-        if isinstance(fs, dict):
-            return {"content": fs.get("content", []) or [], "totalElements": fs.get("totalElements", 0), "totalPages": fs.get("totalPages", 0), "totalAmount": d.get("totalAmount"), "totalQty": d.get("totalQty"), "totalTrades": d.get("totalTrades")}
-        return {"content": [], "totalElements": 0, "totalPages": 0, "totalAmount": 0, "totalQty": 0, "totalTrades": 0}
+        return await _fetch_floorsheet_page(date, page, page_size)
 
     return await get_cache().get(f"floor:{date}:{page}:{page_size}", fetch, ttl)
 

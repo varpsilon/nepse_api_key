@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import math
-import asyncio
 from typing import Any
 from datetime import datetime
 
@@ -10,18 +9,18 @@ from fastapi import APIRouter, Query, Request
 
 from ..envelope import ok
 from ..errors import ApiError
-from ..timeutils import today_npt, current_year
+from ..timeutils import current_year
 from ..validation import require_enum, require_int, require_bool, require_date, short_symbol
 from ._helpers import paged_shape, require_top
 
 from ..services.data import (
-    market_home, active_equities, equity_by_symbol, index_list, index_history,
+    market_home, active_equities, equity_by_symbol, index_list,
     price_history, high_low_52w, announcements, dividends, holiday_calendar,
     public_offerings, index_contribution, trading_dates,
-    floorsheet_volume_by_symbol, movers, peers, company_rows, fundamental_values, brokers as brokers_fetch,
+    floorsheet_volume_by_symbol, movers, company_rows, fundamental_values, brokers as brokers_fetch,
 )
 from ..services.floorsheet_service import fetch_floorsheet_normalized, latest_session_date
-from ..services.brokers import compute_period
+from ..services.brokers import compute_period, normalize_code as normalize_broker_code
 from ..services.profile import company_profile_data
 from ..services.charts_resp import build_index_charts, build_price_history
 
@@ -184,40 +183,21 @@ async def stocks(
     rows = await active_equities()
     if sector is not None:
         sector_norm = str(sector).strip().lower()
-        indices = await index_list()
-        name_to_sector: dict[str, str] = {}
-        sector_to_ids: dict[str, set[int]] = {}
-        for i in indices:
-            if i.get("isSubIndex"):
-                nm = str(i.get("name") or "").strip().lower()
-                sym = str(i.get("symbol") or "").strip().lower()
-                if nm:
-                    name_to_sector[nm] = sym
-                # map name/symbol to sector name is resolved at runtime below
-        sub_map = {str(i.get("symbol") or "").upper(): i for i in indices}
+        # Accept a sector name ("Commercial Banks"), a sub-index name
+        # ("Life Insurance") or a sub-index symbol ("LIFEINSU"), case-insensitively.
         home = await market_home()
+        aliases: dict[str, str] = {}
         for s_ in home.get("subIndices") or []:
-            sym = str(s_.get("symbol") or "").upper()
-            name = str(s_.get("name") or "").strip().lower()
             sector_str = str(s_.get("sector") or "").strip()
-            name_to_sector[name] = sector_str
-            # also sub-index symbol/normalization
-            sector_to_ids[sym] = {int(i.get("id")) for i in indices if i.get("symbol") == sym}
-        target_sector = sector_norm
-        aliased = name_to_sector.get(sector_norm) or sector_norm
-        rows = [r for r in rows if str(r.get("sector") or "").strip().lower() == aliased.lower()]
-        if not rows:
-            # fallback: match by sub-index symbol or indexId
-            sub_sym = sector_norm.upper()
-            idx = sub_map.get(sub_sym)
-            if idx:
-                # find sector name for that sub-index
-                for s_ in home.get("subIndices") or []:
-                    if str(s_.get("symbol") or "").upper() == sub_sym:
-                        rows = [r for r in rows if str(r.get("sector") or "").strip().lower() == str(s_.get("sector") or "").strip().lower()]
-                        break
-            if not rows:
-                rows = [r for r in rows if str(r.get("sector") or "").strip().lower() == sector_norm]
+            if not sector_str:
+                continue
+            for alias in (s_.get("sector"), s_.get("name"), s_.get("symbol")):
+                key = str(alias or "").strip().lower()
+                if key:
+                    aliases[key] = sector_str
+                    aliases.setdefault(key.replace(" ", ""), sector_str)
+        target = aliases.get(sector_norm, sector_norm)
+        rows = [r for r in rows if str(r.get("sector") or "").strip().lower() == target.lower()]
     if sectorId is not None:
         try:
             sid = int(sectorId)
@@ -796,7 +776,7 @@ def _broker_totals_row(code: str, agg: dict, name: str | None) -> dict:
 async def _broker_names() -> dict[str, str]:
     try:
         rows = await brokers_fetch()
-        return {str(b.get("code")): b.get("name") or str(b.get("code")) for b in rows}
+        return {normalize_broker_code(b.get("code")): b.get("name") or str(b.get("code")) for b in rows}
     except Exception:
         return {}
 
@@ -825,10 +805,8 @@ async def broker_analysis(period: str | None = Query(default="1D", alias="period
 @router.get("/broker-analysis/{broker}")
 async def broker_analysis_one(broker: str, period: str | None = Query(default="1D", alias="period")):
     p = require_enum(period, _PERIODS, "period", default="1D", code="INVALID_TIME")
-    code = short_symbol(broker, "broker")
-    if not code.isdigit():
-        # tolerate zero-padded codes like '05'
-        code = str(int(code))
+    # canonicalize codes so zero-padded input like '049' resolves to '49'
+    code = normalize_broker_code(short_symbol(broker, "broker"))
     period_data = await compute_period(p)
     broker_totals = period_data["brokers"].get(code)
     if not broker_totals:
@@ -923,8 +901,9 @@ async def broker_favourites(
     except Exception:
         eq_assets = {}
     out = []
-    if broker:
-        codes = [str(broker).strip()]
+    broker_code = normalize_broker_code(broker) if broker else None
+    if broker_code:
+        codes = [broker_code]
     else:
         codes = list(period_data["byBroker"].keys())
     for code in codes:
@@ -960,7 +939,7 @@ async def broker_favourites(
         "period": p,
         "asOf": period_data.get("asOf"),
         "rankBy": by_key,
-        "broker": str(broker).strip() if broker else None,
+        "broker": broker_code,
         "brokers": out,
     })
 
