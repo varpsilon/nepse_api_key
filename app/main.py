@@ -9,6 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from .auth import api_key_middleware
 from .config import get_settings
@@ -97,6 +98,7 @@ def create_app() -> FastAPI:
             content={"success": False, "code": "INTERNAL_ERROR", "message": str(exc)[:200], "data": None, "mask": None},
         )
 
+    app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
     app.include_router(router, prefix="/data/api/v1/nepse-data")
     # Extended V2 API is served at the root (canonical, as documented in the
     # V2 tests) and through convenient compatibility aliases.
