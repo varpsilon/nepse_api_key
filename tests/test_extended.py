@@ -358,6 +358,24 @@ def test_api_key_types_catalogue_and_typed_issue(ext_client):
     assert s["quickKey"]["body"] == {"type": "universal"}
 
 
+def test_quick_key_public_with_admin_key_and_ip_limit(ext_client, monkeypatch):
+    from app.routers import api_keys as keys_router
+    keys_router._quick_windows.clear()
+    settings = get_settings()
+    monkeypatch.setattr(settings, "admin_key", "admin-secret")
+    monkeypatch.setattr(settings, "quick_rate_per_hour", 2)
+    # Website flow works even when admin key is set; no X-Admin-Key required.
+    assert ext_client.post("/keys/quick", json={"type": "trial"}).status_code == 200
+    assert ext_client.post("/keys/quick", json={"type": "trial"}).status_code == 200
+    r = ext_client.post("/keys/quick", json={"type": "trial"})
+    assert r.status_code == 429
+    assert r.json()["code"] == "RATE_LIMITED"
+    assert int(r.headers["retry-after"]) >= 1
+    # Admin header bypasses the per-IP issuance cap.
+    r = ext_client.post("/keys/quick", json={"type": "trial"}, headers={"X-Admin-Key": "admin-secret"})
+    assert r.status_code == 200
+
+
 def test_optional_per_key_rate_limit(ext_client):
     r = ext_client.post("/keys", json={"name": "limited", "scopes": ["*"], "rateLimitPerMinute": 2})
     assert r.status_code == 200

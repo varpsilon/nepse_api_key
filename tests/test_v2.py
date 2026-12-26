@@ -397,7 +397,7 @@ def test_v2_batch_quotes_and_csv_exports(v2_client, monkeypatch):
     assert v2_client.get("/stocks/quotes").status_code == 400
 
     async def fake_screener(**kwargs):
-        return {"rows": [{"symbol": "TEST", "ltp": 123.5, "meta": {"a": 1}}]}
+        return {"rows": [{"symbol": "TEST", "ltp": 123.5, "name": "=SUM(1,2)", "meta": {"a": 1}}]}
 
     monkeypatch.setattr(sec, "stock_screener", fake_screener)
     r = v2_client.get("/stocks/screener?format=csv")
@@ -405,8 +405,9 @@ def test_v2_batch_quotes_and_csv_exports(v2_client, monkeypatch):
     assert r.headers["content-type"].startswith("text/csv")
     assert "attachment; filename=" in r.headers["content-disposition"]
     text = r.text
-    assert "symbol,ltp,meta" in text
-    assert 'TEST,123.5,"{""a"":1}"' in text
+    assert "symbol,ltp,name,meta" in text
+    assert "'=SUM(1,2)" in text
+    assert '"{""a"":1}"' in text
     assert v2_client.get("/stocks/screener?format=xml").status_code == 400
 
     async def fake_history(symbol, **kwargs):

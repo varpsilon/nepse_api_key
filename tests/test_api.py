@@ -98,6 +98,24 @@ def test_health(client):
     assert r.json()["status"] == "ok"
 
 
+def test_security_headers_request_id_and_metrics(client):
+    r = client.get("/health", headers={"X-Request-ID": "req-test-123"})
+    assert r.status_code == 200
+    assert r.headers["x-request-id"] == "req-test-123"
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["x-frame-options"] == "DENY"
+    assert "content-security-policy" in r.headers
+    assert "default-src 'self'" in r.headers["content-security-policy"]
+    r = client.get("/explorer")
+    assert r.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+    m = client.get("/metrics")
+    assert m.status_code == 200
+    assert m.headers["content-type"].startswith("text/plain")
+    assert "nepse_http_requests_total" in m.text
+    assert "nepse_cache_entries" in m.text
+    assert "nepse_api_keys" in m.text
+
+
 def test_market_envelope(client):
     r = client.get("/data/api/v1/nepse-data/market")
     assert r.status_code == 200

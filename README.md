@@ -451,8 +451,12 @@ price history (no external indicator service, no numpy/pandas): SMA20/50/200,
 EMA12/26, MACD + signal/histogram, RSI14, Bollinger bands, ATR14, volume SMA20,
 daily/period returns and descriptive `signals`. Returns `{symbol,time,asOf,count,sourceCount,latest,signals,rows}`.
 
-#### Efficiency
+#### Efficiency & operations
 
+- Security headers on every response (`CSP`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, HSTS on HTTPS) and `X-Request-Id` propagation.
+- Prometheus metrics at `GET /metrics` (request counters/status/methods, latency sum, cache hits/misses, key count, dataset count) plus structured JSON access logs.
+- GitHub Actions CI (`.github/workflows/ci.yml`) runs tests and builds the Docker image; Docker/compose include health checks.
+- CSV cells beginning with `= + - @` are neutralised against spreadsheet formula injection.
 - GZip compression for responses over 800 bytes.
 - Two-level cache: in-memory TTL/single-flight/stale **plus persistent raw
   disk cache** under `<NEPSE_CACHE_DIR>/raw` (bounded by
@@ -565,6 +569,8 @@ Please be considerate.
 | `NEPSE_ADMIN_KEY` | empty | Optional `X-Admin-Key` secret protecting `/keys` management |
 | `NEPSE_BOOTSTRAP_KEY` | empty | Seeds an idempotent universal key on startup (ready-to-use env key) |
 | `NEPSE_PUBLIC_URL` | inferred | Optional public base URL override used in `/setup` and `/keys/quick` snippets (e.g. `https://api.example.com`) |
+| `NEPSE_QUICK_RATE_PER_HOUR` | `20` | Public `POST /keys/quick` issuance cap per IP per hour (`0` disables; valid `X-Admin-Key` bypasses) |
+| `NEPSE_LOG_REQUESTS` | `1` | Structured JSON access logs (`0` disables) |
 | `NEPSE_KEY_FILE` | `<cache>/api_keys.json` | Optional persistent API-key store path |
 | `NEPSE_HOST` / `NEPSE_PORT` | `0.0.0.0` / `8000` | Bind address for `run.sh` |
 

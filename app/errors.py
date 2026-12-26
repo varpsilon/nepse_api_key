@@ -7,12 +7,13 @@ from typing import Any
 class ApiError(Exception):
     """An error we can translate straight into the ShareHub envelope."""
 
-    def __init__(self, status: int, code: str, message: str, details: Any = None):
+    def __init__(self, status: int, code: str, message: str, details: Any = None, headers: dict | None = None):
         super().__init__(message)
         self.status = status
         self.code = code
         self.message = message
         self.details = details
+        self.headers = headers
 
     def to_dict(self) -> dict:
         return {

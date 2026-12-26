@@ -44,7 +44,7 @@ def extract_api_key(request: Request) -> str | None:
 
 
 def _is_public(path: str) -> bool:
-    if path in ("/", "/explorer", "/health", "/openapi.json", "/redoc", "/favicon.ico", "/setup"):
+    if path in ("/", "/explorer", "/health", "/metrics", "/openapi.json", "/redoc", "/favicon.ico", "/setup"):
         return True
     if path.startswith("/docs"):
         return True

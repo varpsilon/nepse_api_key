@@ -113,15 +113,20 @@ def _csv_response(rows: list[dict], filename: str, fields: list[str] | None = No
     """Return rows as a downloadable CSV attachment (for tabular exports)."""
     rows = [r for r in (rows or []) if isinstance(r, dict)]
     cols = list(fields or (list(rows[0].keys()) if rows else []))
+    def cell(v):
+        if v is None:
+            return ""
+        if isinstance(v, (dict, list)):
+            return json.dumps(v, ensure_ascii=False, separators=(",", ":"))
+        if isinstance(v, str) and v[:1] in ("=", "+", "-", "@"):
+            return "'" + v
+        return v
+
     buf = io.StringIO()
     writer = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
     writer.writeheader()
     for row in rows:
-        writer.writerow({
-            k: (json.dumps(v, ensure_ascii=False, separators=(",", ":")) if isinstance(v, (dict, list)) else ("" if v is None else v))
-            for k, v in row.items()
-            if k in cols
-        })
+        writer.writerow({k: cell(v) for k, v in row.items() if k in cols})
     safe = re.sub(r"[^A-Za-z0-9._-]+", "-", filename).strip("-") or "export.csv"
     return Response(
         content=buf.getvalue(),

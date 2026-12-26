@@ -72,6 +72,8 @@ class Settings:
     bootstrap_key: str = os.getenv("NEPSE_BOOTSTRAP_KEY", "")
     key_file: str = os.getenv("NEPSE_KEY_FILE", "")
     public_url: str = os.getenv("NEPSE_PUBLIC_URL", "").rstrip("/")
+    quick_rate_per_hour: int = _getint("NEPSE_QUICK_RATE_PER_HOUR", 20)
+    log_requests: bool = _getbool("NEPSE_LOG_REQUESTS", True)
 
     cors_origins: list[str] = field(
         default_factory=lambda: [s.strip() for s in os.getenv("NEPSE_CORS_ALLOW_ORIGINS", "*").split(",") if s.strip()]

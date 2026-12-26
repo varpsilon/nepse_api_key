@@ -4,6 +4,9 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import threading
+import time
+from collections import defaultdict, deque
 
 from fastapi import APIRouter, Request
 
@@ -44,6 +47,47 @@ def _admin_guard(request: Request) -> None:
         raise ApiError(401, "UNAUTHORIZED", "Valid X-Admin-Key header required for key management")
 
 
+_quick_lock = threading.Lock()
+_quick_windows: dict[str, deque[float]] = defaultdict(deque)
+
+
+def _client_ip(request: Request) -> str:
+    xff = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    return xff or (request.client.host if request.client else "unknown")
+
+
+def _quick_rate_guard(request: Request) -> None:
+    """Public key issuance has a per-IP hourly cap unless a valid admin key is sent."""
+    settings = get_settings()
+    admin = (settings.admin_key or "").strip()
+    provided = (request.headers.get("x-admin-key") or "").strip()
+    if admin and provided and secrets.compare_digest(provided, admin):
+        return
+    limit = int(getattr(settings, "quick_rate_per_hour", 20) or 0)
+    if limit <= 0:
+        return
+    ip = _client_ip(request)
+    now = time.monotonic()
+    window = 3600.0
+    with _quick_lock:
+        q = _quick_windows[ip]
+        cutoff = now - window
+        while q and q[0] <= cutoff:
+            q.popleft()
+        if len(q) >= limit:
+            retry = max(1, int(window - (now - q[0])) + 1)
+            raise ApiError(
+                429,
+                "RATE_LIMITED",
+                f"Too many quick keys from this IP ({limit}/hour). Retry after {retry} seconds.",
+                headers={"Retry-After": str(retry)},
+            )
+        q.append(now)
+        if len(_quick_windows) > 10000:
+            for k in [k for k, v in _quick_windows.items() if not v]:
+                _quick_windows.pop(k, None)
+
+
 async def _json_obj(request: Request) -> dict:
     try:
         body = await request.json()
@@ -81,8 +125,8 @@ async def create_key(request: Request):
 
 @router.post("/keys/quick")
 async def quick_key(request: Request):
-    """One-call universal key setup with copy-paste usage snippets."""
-    _admin_guard(request)
+    """One-call key setup with copy-paste usage snippets (per-IP rate-limited)."""
+    _quick_rate_guard(request)
     try:
         raw = await request.body()
         body = json.loads(raw) if raw.strip() else {}
@@ -137,7 +181,7 @@ async def setup_info(request: Request):
             "body": {"type": "universal"},
             "typesUrl": f"{base}/keys/types",
             "availableTypes": [t["type"] for t in all_key_types()],
-            "description": "One call creates a key (default universal). Pass {\"type\":\"v1|v2|raw|standard|research|trial\"} for a preset, optionally overriding name/scopes/expiresInDays/rateLimitPerMinute.",
+            "description": "One call creates a key (default universal). Pass {\"type\":\"v1|v2|raw|standard|research|trial\"} for a preset, optionally overriding name/scopes/expiresInDays/rateLimitPerMinute/dailyLimit. Public issuance is rate-limited per IP; admins can bypass with X-Admin-Key.",
         },
         "keyManagement": {
             "create": "POST /keys",

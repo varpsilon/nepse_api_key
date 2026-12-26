@@ -4,11 +4,15 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 import asyncio
+import json
+import logging
+import time
+import uuid
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from .auth import api_key_middleware
@@ -17,6 +21,7 @@ from .errors import ApiError, UpstreamError
 from .timeutils import is_market_open, today_npt
 from .upstream import close_client
 from .cache import get_cache
+from .metrics import get_metrics
 from .routers.nepse import router
 from .routers.catalog import router as catalog_router
 from .routers.api_keys import router as api_keys_router
@@ -30,6 +35,56 @@ from .services.api_keys import get_key_store
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 _SITE_HTML = _STATIC_DIR / "site.html"
 _EXPLORER_HTML = _STATIC_DIR / "explorer.html"
+
+_ACCESS_LOG = logging.getLogger("nepse.access")
+_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Content-Security-Policy": (
+        "default-src 'self'; "
+        "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+        "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+        "img-src 'self' data: https:; "
+        "font-src 'self' data:; "
+        "connect-src 'self'; "
+        "worker-src 'self' blob:; "
+        "frame-ancestors 'none'"
+    ),
+}
+
+
+async def observability_middleware(request: Request, call_next):
+    """Request id, security headers, structured access log and metrics."""
+    req_id = (request.headers.get("x-request-id") or "").strip()[:64] or uuid.uuid4().hex[:16]
+    request.state.request_id = req_id
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        get_metrics().observe(request.method, request.url.path, 500, time.perf_counter() - started)
+        raise
+    elapsed = time.perf_counter() - started
+    for k, v in _SECURITY_HEADERS.items():
+        response.headers.setdefault(k, v)
+    proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    if request.url.scheme == "https" or proto == "https":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    response.headers["X-Request-Id"] = req_id
+    get_metrics().observe(request.method, request.url.path, response.status_code, elapsed)
+    settings = get_settings()
+    if settings.log_requests and request.url.path != "/metrics":
+        _ACCESS_LOG.info(json.dumps({
+            "ts": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "requestId": req_id,
+            "method": request.method,
+            "path": request.url.path,
+            "status": response.status_code,
+            "ms": round(elapsed * 1000, 2),
+            "ip": request.client.host if request.client else None,
+        }))
+    return response
 
 
 @asynccontextmanager
@@ -82,14 +137,15 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.middleware("http")(observability_middleware)
 
     @app.exception_handler(ApiError)
     async def api_error_handler(request: Request, exc: ApiError):
-        return JSONResponse(status_code=exc.status, content=exc.to_dict())
+        return JSONResponse(status_code=exc.status, content=exc.to_dict(), headers=exc.headers)
 
     @app.exception_handler(UpstreamError)
     async def upstream_error_handler(request: Request, exc: UpstreamError):
-        return JSONResponse(status_code=exc.status, content=exc.to_dict())
+        return JSONResponse(status_code=exc.status, content=exc.to_dict(), headers=exc.headers)
 
     @app.exception_handler(Exception)
     async def unhandled_handler(request: Request, exc: Exception):
@@ -133,6 +189,19 @@ def create_app() -> FastAPI:
             "apiKeyRequired": bool(settings.require_key),
             "apiKeys": get_key_store().count(),
         }
+
+    @app.get("/metrics", include_in_schema=False)
+    async def metrics():
+        c = get_cache().stats()
+        snap = get_metrics().snapshot()
+        text = get_metrics().prometheus(extra={
+            "cache_entries": c["entries"],
+            "cache_hits": c["hits"],
+            "cache_misses": c["misses"],
+            "api_keys": get_key_store().count(),
+            "datasets": len(DATASETS),
+        })
+        return PlainTextResponse(text, media_type="text/plain; version=0.0.4; charset=utf-8")
 
     return app
 
