@@ -7,6 +7,10 @@ services:
       NEPSE_CACHE_DIR: /data/cache
       NEPSE_WARM_DAYS: "30"
       NEPSE_UPSTREAM_CONCURRENCY: "24"
+      NEPSE_REQUIRE_KEY: "${NEPSE_REQUIRE_KEY:-0}"
+      NEPSE_BOOTSTRAP_KEY: "${NEPSE_BOOTSTRAP_KEY:-}"
+      NEPSE_ADMIN_KEY: "${NEPSE_ADMIN_KEY:-}"
+      NEPSE_PUBLIC_URL: "${NEPSE_PUBLIC_URL:-}"
     volumes:
       - nepse_cache:/data
     restart: unless-stopped

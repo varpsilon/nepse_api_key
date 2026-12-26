@@ -57,11 +57,21 @@ class Settings:
 
     cache_max_entries: int = _getint("NEPSE_CACHE_MAX_ENTRIES", 4096)
     disk_cache: bool = _getbool("NEPSE_DISK_CACHE", True)
+    raw_disk_cache: bool = _getbool("NEPSE_RAW_DISK_CACHE", True)
+    raw_disk_max_files: int = _getint("NEPSE_RAW_DISK_MAX_FILES", 512)
     cache_dir: str = os.getenv("NEPSE_CACHE_DIR", ".cache/nepse_api")
     warm_days: int = _getint("NEPSE_WARM_DAYS", 30)
 
     host: str = os.getenv("NEPSE_HOST", "0.0.0.0")
     port: int = _getint("NEPSE_PORT", 8000)
+
+    # Flexible optional API keys. No key is required by default so the
+    # ShareHub-compatible API stays drop-in; set NEPSE_REQUIRE_KEY=1 to enforce.
+    require_key: bool = _getbool("NEPSE_REQUIRE_KEY", False)
+    admin_key: str = os.getenv("NEPSE_ADMIN_KEY", "")
+    bootstrap_key: str = os.getenv("NEPSE_BOOTSTRAP_KEY", "")
+    key_file: str = os.getenv("NEPSE_KEY_FILE", "")
+    public_url: str = os.getenv("NEPSE_PUBLIC_URL", "").rstrip("/")
 
     cors_origins: list[str] = field(
         default_factory=lambda: [s.strip() for s in os.getenv("NEPSE_CORS_ALLOW_ORIGINS", "*").split(",") if s.strip()]

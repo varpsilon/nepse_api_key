@@ -7,8 +7,10 @@ import asyncio
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
+from .auth import api_key_middleware
 from .config import get_settings
 from .errors import ApiError, UpstreamError
 from .timeutils import is_market_open, today_npt
@@ -16,7 +18,12 @@ from .upstream import close_client
 from .cache import get_cache
 from .routers.nepse import router
 from .routers.catalog import router as catalog_router
+from .routers.api_keys import router as api_keys_router
+from .routers.batch import router as batch_router
+from .routers.bundles import router as bundles_router
+from .routers.analytics import router as analytics_router
 from .services.raw_datasets import DATASETS
+from .services.api_keys import get_key_store
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 _EXPLORER_HTML = _STATIC_DIR / "explorer.html"
@@ -55,12 +62,16 @@ def create_app() -> FastAPI:
             "Drop-in replacement for ShareHub NEPSE Data API — no key, no rate limits, "
             "no allow-list — plus a full-field raw dataset catalog and live explorer."
         ),
-        version="1.1.0",
+        version="1.2.0",
         lifespan=lifespan,
         docs_url="/docs",
         redoc_url=None,
         openapi_url="/openapi.json",
     )
+    # Middleware order: key auth runs inside GZip inside CORS so error envelopes
+    # and gzip responses keep CORS headers.
+    app.middleware("http")(api_key_middleware)
+    app.add_middleware(GZipMiddleware, minimum_size=800)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -86,6 +97,10 @@ def create_app() -> FastAPI:
 
     app.include_router(router, prefix="/data/api/v1/nepse-data")
     app.include_router(catalog_router)
+    app.include_router(api_keys_router)
+    app.include_router(batch_router)
+    app.include_router(bundles_router)
+    app.include_router(analytics_router)
 
     @app.get("/", include_in_schema=False)
     @app.get("/explorer", include_in_schema=False)
@@ -103,6 +118,8 @@ def create_app() -> FastAPI:
             "asOf": today_npt(),
             "datasets": len(DATASETS),
             "explorer": "/explorer",
+            "apiKeyRequired": bool(settings.require_key),
+            "apiKeys": get_key_store().count(),
         }
 
     return app

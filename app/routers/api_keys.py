@@ -1,0 +1,206 @@
+"""Flexible API key management endpoints."""
+from __future__ import annotations
+
+import json
+import re
+import secrets
+
+from fastapi import APIRouter, Request
+
+from ..config import get_settings
+from ..envelope import now_utc_iso, ok
+from ..errors import ApiError
+from ..services.api_keys import get_key_store
+
+router = APIRouter()
+
+
+def _public_base_url(request: Request) -> str:
+    """Best-effort public base URL (honours proxies and NEPSE_PUBLIC_URL)."""
+    configured = (get_settings().public_url or "").strip()
+    if configured:
+        return configured.rstrip("/")
+    headers = request.headers
+    xf_proto = (headers.get("x-forwarded-proto") or "").split(",")[0].strip()
+    xf_host = (headers.get("x-forwarded-host") or "").split(",")[0].strip()
+    host = xf_host or headers.get("host") or request.url.netloc
+    proto = xf_proto or request.url.scheme or "http"
+    host_only = host.split(":")[0].lower()
+    is_local = host_only in ("localhost", "127.0.0.1", "::1") or host_only.startswith("192.168.")
+    is_ip = bool(re.match(r"^\d{1,3}(\.\d{1,3}){3}$", host_only))
+    # TLS-terminating proxies sometimes omit X-Forwarded-Proto; public domain
+    # hosts are HTTPS in practice.
+    if proto == "http" and not is_local and not is_ip and ":" not in host:
+        proto = "https"
+    return f"{proto}://{host}".rstrip("/")
+
+
+def _admin_guard(request: Request) -> None:
+    admin = (get_settings().admin_key or "").strip()
+    if not admin:
+        return
+    provided = (request.headers.get("x-admin-key") or "").strip()
+    if not provided or not secrets.compare_digest(provided, admin):
+        raise ApiError(401, "UNAUTHORIZED", "Valid X-Admin-Key header required for key management")
+
+
+async def _json_obj(request: Request) -> dict:
+    try:
+        body = await request.json()
+    except Exception:
+        raise ApiError(400, "INVALID_JSON", "Request body must be valid JSON")
+    if not isinstance(body, dict):
+        raise ApiError(400, "INVALID_PARAM", "Request body must be a JSON object")
+    return body
+
+
+@router.post("/keys")
+async def create_key(request: Request):
+    _admin_guard(request)
+    body = await _json_obj(request)
+    allowed = {"name", "scopes", "expiresInDays", "rateLimitPerMinute"}
+    extra = [k for k in body if k not in allowed]
+    if extra:
+        raise ApiError(400, "INVALID_PARAM", f"Unknown field(s): {', '.join(map(str, extra))}")
+    rec = get_key_store().create(
+        name=body.get("name"),
+        scopes=body.get("scopes"),
+        expires_in_days=body.get("expiresInDays"),
+        rate_limit_per_minute=body.get("rateLimitPerMinute"),
+    )
+    return ok(rec)
+
+
+@router.post("/keys/quick")
+async def quick_key(request: Request):
+    """One-call universal key setup with copy-paste usage snippets."""
+    _admin_guard(request)
+    try:
+        raw = await request.body()
+        body = json.loads(raw) if raw.strip() else {}
+    except Exception:
+        raise ApiError(400, "INVALID_JSON", "Request body must be valid JSON")
+    if not isinstance(body, dict):
+        raise ApiError(400, "INVALID_PARAM", "Request body must be a JSON object")
+    allowed = {"name", "scopes", "expiresInDays", "rateLimitPerMinute"}
+    extra = [k for k in body if k not in allowed]
+    if extra:
+        raise ApiError(400, "INVALID_PARAM", f"Unknown field(s): {', '.join(map(str, extra))}")
+    rec = get_key_store().create(
+        name=body.get("name") if body.get("name") is not None else "universal",
+        scopes=body.get("scopes") if body.get("scopes") is not None else ["*"],
+        expires_in_days=body.get("expiresInDays"),
+        rate_limit_per_minute=body.get("rateLimitPerMinute"),
+    )
+    key = rec["key"]
+    base = _public_base_url(request)
+    rec.update({
+        "baseUrl": base,
+        "header": "X-Api-Key",
+        "env": f"NEPSE_API_KEY={key}",
+        "curlExample": f"curl -H 'X-Api-Key: {key}' '{base}/raw/market-status'",
+        "queryExample": f"{base}/raw/market-status?api_key={key}",
+        "catalogUrl": f"{base}/catalog",
+        "explorerUrl": f"{base}/explorer?api_key={key}",
+        "docsUrl": f"{base}/docs",
+        "createdNote": "Save this key now — the store keeps only a hash.",
+    })
+    return ok(rec)
+
+
+@router.get("/setup")
+async def setup_info(request: Request):
+    """Public quick-start metadata (no secrets)."""
+    base = _public_base_url(request)
+    s = get_settings()
+    return ok({
+        "name": "NEPSE Data API",
+        "baseUrl": base,
+        "generatedAt": now_utc_iso(),
+        "apiKeyRequired": bool(s.require_key),
+        "quickKey": {
+            "method": "POST",
+            "url": f"{base}/keys/quick",
+            "body": {},
+            "description": "One call creates a universal all-access key and returns copy-paste curl/env/URL examples.",
+        },
+        "keyManagement": {
+            "create": "POST /keys",
+            "quick": "POST /keys/quick",
+            "list": "GET /keys",
+            "me": "GET /keys/me",
+            "update": "PATCH /keys/{id}",
+            "rotate": "POST /keys/{id}/rotate",
+            "delete": "DELETE /keys/{id}",
+            "scopes": _scope_help(),
+            "adminHeader": "X-Admin-Key (only if NEPSE_ADMIN_KEY is configured)",
+        },
+        "auth": {
+            "headers": ["X-Api-Key: <key>", "Authorization: Bearer <key>"],
+            "query": "api_key",
+            "envBootstrap": "NEPSE_BOOTSTRAP_KEY",
+            "requireEnv": "NEPSE_REQUIRE_KEY=1",
+        },
+        "discovery": {
+            "catalog": f"{base}/catalog",
+            "explorer": f"{base}/explorer",
+            "docs": f"{base}/docs",
+            "health": f"{base}/health",
+            "batch": f"{base}/batch",
+            "bundles": [f"{base}/bundle/stock/{{symbol}}", f"{base}/bundle/market", f"{base}/bundle/everything"],
+            "analytics": f"{base}/analytics/indicators/{{symbol}}?time=1Y",
+        },
+    })
+
+
+@router.get("/keys")
+async def list_keys(request: Request):
+    _admin_guard(request)
+    rows = get_key_store().list()
+    return ok({"count": len(rows), "keys": rows, "scopes": _scope_help()})
+
+
+@router.get("/keys/me")
+async def current_key(request: Request):
+    rec = getattr(request.state, "api_key", None)
+    if not rec:
+        raise ApiError(
+            401,
+            "UNAUTHORIZED",
+            "Provide a valid API key via X-Api-Key, Authorization: Bearer <key>, or ?api_key=<key>.",
+        )
+    return ok(rec)
+
+
+@router.patch("/keys/{key_id}")
+async def update_key(key_id: str, request: Request):
+    _admin_guard(request)
+    body = await _json_obj(request)
+    rec = get_key_store().update(key_id, body)
+    return ok(rec)
+
+
+@router.post("/keys/{key_id}/rotate")
+async def rotate_key(key_id: str, request: Request):
+    _admin_guard(request)
+    rec = get_key_store().rotate(key_id)
+    return ok(rec)
+
+
+@router.delete("/keys/{key_id}")
+async def delete_key(key_id: str, request: Request):
+    _admin_guard(request)
+    rec = get_key_store().delete(key_id)
+    return ok({"id": rec["id"], "name": rec.get("name"), "revoked": True})
+
+
+def _scope_help() -> dict:
+    return {
+        "universal": "*",
+        "raw": ["raw:read", "raw:*", "raw:<dataset> (e.g. raw:floorsheet)"],
+        "normalized": ["nepse:read", "nepse:*", "nepse:<endpoint> (e.g. nepse:market)"],
+        "batch": "batch",
+        "bundles": ["bundle", "bundle:*", "bundle:stock", "bundle:market", "bundle:everything"],
+        "analytics": ["analytics", "analytics:*", "analytics:indicators"],
+        "keys": "keys",
+    }

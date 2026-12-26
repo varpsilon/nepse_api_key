@@ -1207,6 +1207,27 @@ def prepare_request(
     return PreparedRequest(url=url, params=upstream_params, body=cleaned_body, cache_key=cache_key)
 
 
+def example_request(spec: DatasetSpec) -> PreparedRequest:
+    """Build the catalog's example request for a dataset (used by bundles)."""
+    path_val: str | None = None
+    if spec.path_params:
+        vals = _example_path_values(spec)
+        # All current datasets have at most one path parameter.
+        path_val = str(next(iter(vals.values())))
+    query_items: list[tuple[str, str]] = []
+    for p in spec.params:
+        if p.type == "multi_int" and p.required:
+            val = p.example if p.example is not None else (p.default if p.default is not None else "")
+            query_items.append((p.name, str(val)))
+        elif p.default is not None and not p.required:
+            query_items.append((p.name, str(p.default)))
+        elif p.required:
+            val = p.example if p.example is not None else ("NABIL" if p.type == "symbol" else p.default)
+            query_items.append((p.name, str(val)))
+    body = spec.example_body if spec.method == "POST" else None
+    return prepare_request(spec, path_value=path_val, query_items=query_items, body=body)
+
+
 def _example_path_values(spec: DatasetSpec) -> dict[str, Any]:
     vals: dict[str, Any] = {}
     for p in spec.path_params:
@@ -1306,4 +1327,32 @@ def catalog_public() -> dict:
         "categories": categories,
         "explorer": "/explorer",
         "datasets": [dataset_public(d) for d in DATASETS],
+        "extras": {
+            "apiKeys": {
+                "endpoints": ["/keys", "/keys/me", "/keys/{id}", "/keys/{id}/rotate"],
+                "headers": ["X-Api-Key", "Authorization: Bearer <key>"],
+                "query": "api_key",
+                "defaultScopes": ["*"],
+                "requiredByDefault": False,
+            },
+            "batch": {
+                "endpoint": "POST /batch",
+                "description": "Fetch up to 50 raw dataset requests concurrently with shared cache reuse.",
+                "example": {
+                    "requests": [
+                        {"dataset": "market-status"},
+                        {"dataset": "company-profile", "path": "NABIL"},
+                        {"dataset": "stock-news", "params": {"companySymbol": "NABIL", "limit": 5}},
+                    ]
+                },
+            },
+            "bundles": [
+                {"endpoint": "GET /bundle/stock/{symbol}", "description": "Stock research 360: quote, profile, fundamentals, peers, technicals, history, dividends, announcements, actions, news, rate breakdown."},
+                {"endpoint": "GET /bundle/market", "description": "Market overview: status, home snapshot, indices, gainers/losers, circuit setup, 52w range, unusual trades."},
+                {"endpoint": "GET /bundle/everything?ids=...", "description": "All 43 raw datasets (or selected ids) fetched concurrently in one response."},
+            ],
+            "analytics": [
+                {"endpoint": "GET /analytics/indicators/{symbol}?time=1Y", "description": "Locally-computed SMA/EMA/MACD/RSI/Bollinger/ATR/volume averages from cached history."},
+            ],
+        },
     }

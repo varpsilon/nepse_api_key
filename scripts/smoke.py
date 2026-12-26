@@ -23,7 +23,7 @@ PREFIX = "/data/api/v1/nepse-data"
 def call(path: str, expect: int = 200, timeout: int = 900, *, method: str = "GET", json_body=None):
     url = (
         BASE + path
-        if path.startswith(("/health", "/data/", "/catalog", "/raw", "/explorer"))
+        if path.startswith(("/health", "/data/", "/catalog", "/raw", "/explorer", "/keys", "/batch", "/bundle", "/analytics", "/setup"))
         else BASE + PREFIX + path
     )
     t = time.time()
@@ -75,6 +75,7 @@ def main():
     results.append(call("/health")[0])
     results.append(call("/explorer")[0])
     results.append(call("/catalog")[0])
+    results.append(call("/setup")[0])
     results.append(call("/raw")[0])
     # P1
     results.append(call("/market")[0])
@@ -133,6 +134,24 @@ def main():
         method="POST",
         json_body={"quarterFiscalYears": [{"symbol": "NABIL", "quarter": "q1", "fiscalYear": "083/084"}]},
     )[0])
+    # flexible keys, batch, bundles, extra analytics
+    ok, kb, _ = call("/keys/quick", method="POST", json_body={"name": "smoke", "scopes": ["*"]})
+    results.append(ok)
+    if ok:
+        key = kb["data"]["key"]
+        kid = kb["data"]["id"]
+        results.append(call(f"/keys/me?api_key={key}")[0])
+        results.append(call(f"/raw/market-status?api_key={key}")[0])
+        results.append(call(f"/keys/{kid}", method="DELETE")[0])
+    results.append(call("/batch", method="POST", json_body={"requests": [
+        {"dataset": "market-status"},
+        {"dataset": "stock-news", "params": {"companySymbol": "NABIL", "limit": 2}},
+        {"dataset": "not-a-dataset"},
+    ]})[0])
+    results.append(call("/bundle/market")[0])
+    results.append(call("/bundle/stock/NABIL")[0])
+    results.append(call("/bundle/everything?ids=market-status,stock-news")[0])
+    results.append(call("/analytics/indicators/NABIL?time=1M")[0])
     # error contracts
     results.append(call("/index-charts/NEPSE?time=9Y", expect=400)[0])
     results.append(call("/high-low/UNKNOWN_SYMBOL", expect=400)[0])

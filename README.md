@@ -244,6 +244,130 @@ lowercase names where applicable.
 |---|---|---|
 | `stock-news` | GET | `companySymbol` (alias `symbol`), `search`, `page`/`Page`, `limit` |
 
+### Flexible API keys, batch, bundles & extra analytics
+
+These are additive to the ShareHub-compatible API and the 43 raw datasets.
+
+#### Flexible API keys
+
+Keys are **optional by default** (no-key calls keep working). A key can carry
+scopes, an expiry, an optional per-key rate limit and can be rotated/revoked.
+Full universal keys default to `scopes: ["*"]`. Secrets are stored **hashed**
+(SHA-256) at rest; only the key prefix is listed later.
+
+Pass a key in any of these ways:
+
+```bash
+-H "X-Api-Key: nepse_..."
+-H "Authorization: Bearer nepse_..."
+?api_key=nepse_...            # stripped before raw dataset validation
+```
+
+**One-second setup:**
+
+```bash
+# HTTP — one call returns key + copy-paste curl/env/explorer snippets
+curl -X POST http://127.0.0.1:8000/keys/quick
+
+# Local CLI — works even before the server starts
+.venv/bin/python scripts/setup_key.py --name research-agent
+
+# Deployment — env bootstrap seeds a ready key on startup
+NEPSE_BOOTSTRAP_KEY=nepse_...
+```
+
+The explorer also has an **API key** button (one click generates and saves a
+key in the browser). `GET /setup` returns public quick-start metadata.
+
+Management endpoints (JSON envelope; protected by `X-Admin-Key` only when
+`NEPSE_ADMIN_KEY` is set):
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /keys/quick` | One-call universal key setup; optional body `{name, scopes, expiresInDays, rateLimitPerMinute}`. Returns `key`, `curlExample`, `env`, `explorerUrl`, `queryExample`, … |
+| `POST /keys` | Create a key: `{"name":"research-agent","scopes":["*"],"expiresInDays":30,"rateLimitPerMinute":120}` (all fields optional). Returns the full `key` once. |
+| `GET /keys` | List keys (prefix, scopes, usage, rate limit) and scope help. |
+| `GET /keys/me` | Show metadata for the key supplied on this request. |
+| `PATCH /keys/{id}` | Update `name`, `scopes`, `active`, `expiresInDays` or `rateLimitPerMinute`. |
+| `POST /keys/{id}/rotate` | Generate a new secret for the same key record; old secret stops working. |
+| `DELETE /keys/{id}` | Revoke/delete a key. |
+| `GET /setup` | Public quick-start metadata and key/auth/explorer URLs. |
+
+Scope examples: `*` (everything), `raw:*` / `raw:read` / `raw:floorsheet`,
+`nepse:*` / `nepse:read` / `nepse:market`, `batch`,
+`bundle:*` / `bundle:stock` / `bundle:market`, `analytics:*` /
+`analytics:indicators`. When a valid key is supplied, its scopes are enforced;
+without a key the legacy open API remains available unless
+`NEPSE_REQUIRE_KEY=1`. Optional `rateLimitPerMinute` returns `429 RATE_LIMITED`
+with `Retry-After` and `X-RateLimit-*` headers; `0` means unlimited. Keys
+persist in `.cache/nepse_api/api_keys.json` (override with `NEPSE_KEY_FILE`).
+The explorer accepts `/explorer?api_key=<key>` and lets you generate/save a key
+from its topbar.
+
+#### Batch fetch — `POST /batch`
+
+Fetch up to **50** validated raw dataset requests concurrently with shared
+cache reuse and bounded concurrency. Each item can use `dataset`, optional
+`path`, optional `params` object (arrays become repeated query params), optional
+`body` (POST datasets), and optional `label`. Results preserve input order and
+report per-item errors without aborting the rest.
+
+```json
+{
+  "requests": [
+    {"dataset": "market-status"},
+    {"dataset": "company-profile", "path": "NABIL", "label": "profile"},
+    {"dataset": "stock-news", "params": {"companySymbol": "NABIL", "limit": 5}},
+    {"dataset": "fundamental-selected-quarters", "body": {
+      "quarterFiscalYears": [{"symbol": "NABIL", "quarter": "q1", "fiscalYear": "083/084"}]
+    }}
+  ]
+}
+```
+
+Response `data`: `{count, ok, failed, elapsedMs, results:[{index,label,dataset,ok,data|code,message,ms}]}`.
+
+#### One-call research bundles
+
+| Endpoint | Returns |
+|---|---|
+| `GET /bundle/stock/{symbol}` | Stock 360: quote row, RSC profile, all-quarter fundamentals, industry averages, technical ratings, peers, change summary, recent price history, dividends, announcements, stock actions, stock news and rate-wise trade breakdown — fetched concurrently. Partial failures are reported in `errors`. |
+| `GET /bundle/market?duration=1W` | Market status, home snapshot, index list, NEPSE index history, top gainers & losers, circuit setup, 52-week range and unusual trades. |
+| `GET /bundle/everything` | All 43 raw datasets concurrently in one response (sections keyed by dataset id). Use `?ids=market-status,stock-news,...` to select datasets. |
+
+#### Local analytics — `GET /analytics/indicators/{symbol}`
+
+`?time=1W,1M,3M,6M,1Y,5Y,ALL` (default `1Y`). Computes locally from cached
+price history (no external indicator service, no numpy/pandas): SMA20/50/200,
+EMA12/26, MACD + signal/histogram, RSI14, Bollinger bands, ATR14, volume SMA20,
+daily/period returns and descriptive `signals`. Returns `{symbol,time,asOf,count,sourceCount,latest,signals,rows}`.
+
+#### Efficiency
+
+- GZip compression for responses over 800 bytes.
+- Two-level cache: in-memory TTL/single-flight/stale **plus persistent raw
+  disk cache** under `<NEPSE_CACHE_DIR>/raw` (bounded by
+  `NEPSE_RAW_DISK_MAX_FILES`, survives restarts and serves stale data when
+  upstream is down).
+- `POST /batch`, bundles and analytics reuse the shared raw TTL cache,
+  single-flight locks and stale fallback.
+- Bounded fan-out concurrency for batch/bundles (`NEPSE_FANOUT_CONCURRENCY`,
+  default 10) plus upstream concurrency (`NEPSE_UPSTREAM_CONCURRENCY`, 24).
+- Hashed key lookup is O(1) in memory; usage counters persist lazily.
+- Query/catalog filtering and table/JSON views keep responses easy to consume.
+
+#### Hosting
+
+Docker already carries a persistent `/data` volume (keys + raw disk cache):
+`docker compose up -d --build`; `render.yaml` is a one-click Render Blueprint
+(generates bootstrap/admin keys). For internet-facing deployments set
+`NEPSE_REQUIRE_KEY=1`, `NEPSE_BOOTSTRAP_KEY=<secret>`, and optionally
+`NEPSE_ADMIN_KEY=<admin-secret>`; keep `NEPSE_CACHE_DIR=/data/cache`. The
+explorer can be opened as `/explorer?api_key=<key>` and `/setup` documents the
+base URL. For a temporary public URL from this machine, `cloudflared tunnel
+--url http://127.0.0.1:8123` (or `ssh -R 80:localhost:8123 nokey@localhost.run`)
+works with the same key and `/explorer?api_key=<key>` URL.
+
 Raw upstream sources: ShareHub data API (`/data/api/v1`), live API
 (`/live/api/v1`, `/live/api/v2`), account API (`/account/api/v1`),
 Arthakendra news API (`arthakendra.com/api/v1`) and the public company page RSC
@@ -324,9 +448,15 @@ Please be considerate.
 | `NEPSE_FRESH_TTL_OPEN` / `NEPSE_FRESH_TTL_CLOSED` | `20` / `300` | Live-data TTL (s) |
 | `NEPSE_HISTORY_TTL` | `600` | Historical/snapshot TTL (s) |
 | `NEPSE_CACHE_MAX_ENTRIES` | `4096` | In-memory cache entry cap (least-recently-used entries evicted first) |
-| `NEPSE_DISK_CACHE` / `NEPSE_CACHE_DIR` | `1` / `.cache/nepse_api` | Broker aggregate persistence |
+| `NEPSE_DISK_CACHE` / `NEPSE_CACHE_DIR` | `1` / `.cache/nepse_api` | Broker aggregate + key persistence directory |
+| `NEPSE_RAW_DISK_CACHE` / `NEPSE_RAW_DISK_MAX_FILES` | `1` / `512` | Persistent raw response cache under `<cache>/raw` |
 | `NEPSE_WARM_DAYS` | `30` | Recent trading days warmed at startup (`0` disables) |
 | `NEPSE_CORS_ALLOW_ORIGINS` | `*` | Allowed origins (comma separated) |
+| `NEPSE_REQUIRE_KEY` | `0` | Set `1` to require a valid API key on data endpoints |
+| `NEPSE_ADMIN_KEY` | empty | Optional `X-Admin-Key` secret protecting `/keys` management |
+| `NEPSE_BOOTSTRAP_KEY` | empty | Seeds an idempotent universal key on startup (ready-to-use env key) |
+| `NEPSE_PUBLIC_URL` | inferred | Optional public base URL override used in `/setup` and `/keys/quick` snippets (e.g. `https://api.example.com`) |
+| `NEPSE_KEY_FILE` | `<cache>/api_keys.json` | Optional persistent API-key store path |
 | `NEPSE_HOST` / `NEPSE_PORT` | `0.0.0.0` / `8000` | Bind address for `run.sh` |
 
 ---
@@ -339,8 +469,12 @@ Same envelope with `success: false`, HTTP status and `code`:
 * `400 INVALID_SORT` — bad `sortBy`, `order`, `rankBy`, `Order`
 * `400 INVALID_SYMBOL` — unknown symbol / index / broker code / indexId
 * `400 INVALID_DATE` — bad date or no data for the requested date
-* `400 INVALID_PARAM` — other invalid query params (boolean, page, size, top …)
-* `404 NOT_FOUND` — missing resource
+* `400 INVALID_PARAM` — other invalid query params (boolean, page, size, top …), invalid key fields or batch items
+* `400 INVALID_JSON` — malformed JSON body (`/batch`, `/keys`)
+* `401 UNAUTHORIZED` — missing/invalid API key (when required) or `/keys/me` without key; optional admin guard
+* `403 FORBIDDEN` — valid API key lacks the required scope
+* `404 NOT_FOUND` — missing resource / unknown dataset or key
+* `405 METHOD_NOT_ALLOWED` — wrong method (e.g. GET on a POST raw dataset)
 * `503 UPSTREAM_*` — upstream unavailable and nothing cached (e.g. `UPSTREAM_CONNECT`, `UPSTREAM_500`)
 
 ---
@@ -402,14 +536,23 @@ app/
   upstream.py           httpx client (browser headers, retries, concurrency cap)
   rsc.py                React Server Component payload extraction
   envelope.py, errors.py, timeutils.py, validation.py
+  auth.py               optional flexible API-key middleware + scope matching
   routers/nepse.py      all /data/api/v1/nepse-data endpoints
   routers/catalog.py    /catalog, /catalog/{dataset}, /raw/{dataset}
+  routers/api_keys.py   /keys management (create/list/update/rotate/revoke/me)
+  routers/batch.py      POST /batch concurrent multi-dataset fetch
+  routers/bundles.py    /bundle/stock, /bundle/market, /bundle/everything
+  routers/analytics.py  /analytics/indicators/{symbol}
   routers/_helpers.py   pagination helpers
   static/explorer.html  Field Atlas browser UI served at / and /explorer
   services/
     data.py             cached upstream fetchers
     raw_datasets.py     43-dataset registry, typed validation, catalog metadata
     raw_service.py      cached raw pass-through fetcher (TTL/single-flight/stale)
+    api_keys.py         persistent hashed/scoped API-key store + rate windows
+    collection.py       concurrent batch/bundle fan-out + cache reuse
+    bundles.py          stock/market/everything bundle builders
+    indicators.py       pure-Python technical indicator engine
     dataset_fields.py   observed field schemas for all 43 datasets
     brokers.py          floorsheet -> daily & period broker aggregates (disk cache)
     floorsheet_service.py contractId cursor pagination
@@ -417,6 +560,7 @@ app/
     charts.py / charts_resp.py  time windows & chart payloads
     endpoints.py        small shaping helpers
 scripts/smoke.py        live end-to-end smoke test
+scripts/setup_key.py    CLI one-command API key creation (hashed at rest)
 tests/                  unit + API tests (no network)
 Dockerfile, docker-compose.yml, run.sh, requirements.txt, .env.example
 ```

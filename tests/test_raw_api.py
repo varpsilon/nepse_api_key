@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.cache import get_cache
+from app.config import get_settings
 from app.main import create_app
 from app.services import raw_service
 from app.services.raw_datasets import DATASET_MAP, prepare_request
@@ -72,6 +73,7 @@ def raw_client(monkeypatch):
     monkeypatch.setattr(raw_service, "get_json", fake_get_json)
     monkeypatch.setattr(raw_service, "post_json", fake_post_json)
     monkeypatch.setattr(raw_service, "get_text", fake_get_text)
+    monkeypatch.setattr(get_settings(), "raw_disk_cache", False)
     get_cache().clear()
     app = create_app()
     with TestClient(app) as client:
@@ -366,6 +368,7 @@ def test_raw_cache_stale_fallback_and_singleflight(monkeypatch):
     calls = {"n": 0}
     cache = get_cache()
     cache.clear()
+    monkeypatch.setattr(get_settings(), "raw_disk_cache", False)
 
     async def flaky(url, params=None, *, label="upstream"):
         calls["n"] += 1
@@ -385,6 +388,50 @@ def test_raw_cache_stale_fallback_and_singleflight(monkeypatch):
         assert r2.status_code == 200 and r2.json()["data"] == {"ok": 1}
         assert calls["n"] == 2
     cache.clear()
+
+
+def test_raw_disk_cache_survives_memory_clear_and_stale_fallback(tmp_path, monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "cache_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "raw_disk_cache", True)
+    monkeypatch.setattr(settings, "disk_cache", True)
+    monkeypatch.setattr(settings, "warm_days", 0)
+    calls = {"n": 0, "fail": False}
+
+    async def fake_json(url, params=None, *, label="upstream"):
+        calls["n"] += 1
+        if calls["fail"]:
+            raise RuntimeError("upstream offline")
+        return {"success": True, "mask": None, "data": {"ok": True, "source": "disk-test", "n": calls["n"]}}
+
+    monkeypatch.setattr(raw_service, "get_json", fake_json)
+    get_cache().clear()
+    app = create_app()
+    try:
+        with TestClient(app) as client:
+            r = client.get("/raw/holidays?year=2026")
+            assert r.status_code == 200 and r.json()["data"]["source"] == "disk-test"
+            assert calls["n"] == 1
+
+            # Simulate restart: memory cache empty, disk entry still fresh -> no upstream call.
+            get_cache().clear()
+            calls["fail"] = True
+            r = client.get("/raw/holidays?year=2026")
+            assert r.status_code == 200 and r.json()["data"]["source"] == "disk-test"
+            assert calls["n"] == 1
+
+            # Make disk entry stale; upstream offline -> stale disk fallback used.
+            get_cache().clear()
+            files = list((tmp_path / "raw").glob("*.json"))
+            assert len(files) == 1
+            obj = json.loads(files[0].read_text())
+            obj["expiresAt"] = 0
+            files[0].write_text(json.dumps(obj))
+            r = client.get("/raw/holidays?year=2026")
+            assert r.status_code == 200 and r.json()["data"]["source"] == "disk-test"
+            assert calls["n"] == 2
+    finally:
+        get_cache().clear()
 
 
 # ------------------------------------------------------------ host headers ---

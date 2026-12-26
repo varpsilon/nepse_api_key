@@ -113,7 +113,12 @@ async def _run_raw(
     prepared = prepare_request(
         spec,
         path_value=path_value,
-        query_items=list(request.query_params.multi_items()),
+        # api_key is consumed by the flexible-key middleware, not a dataset param.
+        query_items=[
+            (k, v)
+            for k, v in request.query_params.multi_items()
+            if k.lower() != "api_key"
+        ],
         body=body,
     )
     payload = await fetch_raw_dataset(spec, prepared)

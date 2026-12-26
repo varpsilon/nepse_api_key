@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: nepse-api-key
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: NEPSE_CACHE_DIR
+        value: /data/cache
+      - key: NEPSE_REQUIRE_KEY
+        value: "1"
+      - key: NEPSE_BOOTSTRAP_KEY
+        generateValue: true
+      - key: NEPSE_ADMIN_KEY
+        generateValue: true
+      - key: NEPSE_PUBLIC_URL
+        sync: false
+      - key: NEPSE_WARM_DAYS
+        value: "30"

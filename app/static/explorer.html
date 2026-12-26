@@ -529,6 +529,73 @@
   .fields-empty { padding: 24px; color: var(--muted); font-style: italic; font-size: 12.5px; }
   .schema-note { margin-top: 15px; padding: 10px 12px; background: var(--paper-sunk); border-radius: 8px; color: var(--muted); font-size: 11.5px; line-height: 1.55; }
 
+  .top-link { position: relative; }
+  .top-link.key-btn .key-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--rule-strong); flex: none; }
+  .top-link.key-btn.has-key { border-color: rgba(20,116,92,.35); color: var(--green); background: var(--green-wash); }
+  .top-link.key-btn.has-key .key-dot { background: var(--green); box-shadow: 0 0 0 3px rgba(20,116,92,.14); }
+
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: rgba(12, 22, 17, .55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .18s;
+  }
+  .modal-backdrop.show { opacity: 1; pointer-events: auto; }
+  .key-modal {
+    width: min(540px, 100%);
+    max-height: calc(100vh - 40px);
+    overflow: auto;
+    background: var(--paper-raised);
+    border: 1px solid var(--rule);
+    border-radius: 16px;
+    box-shadow: 0 24px 60px -20px rgba(10, 20, 15, .55);
+    transform: translateY(8px);
+    transition: transform .18s;
+  }
+  .modal-backdrop.show .key-modal { transform: translateY(0); }
+  .key-modal-body { padding: 18px; }
+  .key-help { margin: 0 0 12px; font-size: 12.5px; line-height: 1.6; color: var(--muted); }
+  .key-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 11px;
+    border-radius: 9px;
+    border: 1px solid var(--rule);
+    background: var(--paper);
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-soft);
+    margin-bottom: 12px;
+  }
+  .key-status.ready { border-color: rgba(20,116,92,.28); background: var(--green-wash); color: var(--green); }
+  .key-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .key-actions .btn { min-height: 36px; font-size: 11.5px; padding: 0 11px; }
+  .key-save-row { display: flex; gap: 8px; margin-top: 6px; }
+  .key-save-row .control { min-width: 0; }
+  .key-save-row .btn { min-height: 36px; flex: none; }
+  .key-snippet {
+    margin-top: 14px;
+    padding: 11px 12px;
+    border-radius: 9px;
+    background: #182720;
+    color: #e9e4d7;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    line-height: 1.65;
+    overflow-wrap: anywhere;
+    display: none;
+  }
+  .key-snippet.show { display: block; }
+  .key-snippet code { color: #f2b08f; }
+
   .toast {
     position: fixed;
     right: 20px;
@@ -622,6 +689,9 @@
       </div>
       <div class="top-links">
         <div class="top-stat" id="topStat"></div>
+        <button class="top-link key-btn" id="keyBtn" type="button" title="API key setup" aria-haspopup="dialog">
+          <span class="key-dot"></span><span id="keyBtnLabel">API key</span>
+        </button>
         <a class="top-link docs" href="/catalog" target="_blank" rel="noopener">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5h16v14H4zM4 9h16M9 9v10"/></svg>Catalog JSON
         </a>
@@ -677,6 +747,30 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+<div class="modal-backdrop" id="keyModalBackdrop">
+  <div class="key-modal" role="dialog" aria-modal="true" aria-labelledby="keyModalTitle">
+    <div class="card-head">
+      <div class="card-title"><span class="tick"></span><span id="keyModalTitle">API key</span></div>
+      <button class="tab" id="keyCloseBtn" type="button">Close</button>
+    </div>
+    <div class="key-modal-body">
+      <p class="key-help">Keys are optional by default; pass a key with <code>X-Api-Key</code>, <code>Authorization: Bearer</code>, or <code>?api_key=</code>. Generate one below to get instant all-access setup snippets.</p>
+      <div class="key-status" id="keyStatus">No key saved</div>
+      <div class="key-actions">
+        <button class="btn btn-primary" id="keyGenerateBtn" type="button">Generate all-access key</button>
+        <button class="btn" id="keyCopyBtn" type="button">Copy key</button>
+        <button class="btn" id="keyForgetBtn" type="button">Forget</button>
+      </div>
+      <label class="field-label" for="keyInput" style="margin-top:16px"><code>Use an existing key</code></label>
+      <div class="key-save-row">
+        <input id="keyInput" class="control" type="text" placeholder="nepse_..." spellcheck="false" autocomplete="off">
+        <button class="btn" id="keySaveBtn" type="button">Save</button>
+      </div>
+      <div class="key-snippet" id="keySnippet"></div>
+    </div>
+  </div>
+</div>
+
 <script>
 (() => {
   'use strict';
@@ -695,9 +789,22 @@
     abort: null,
     collapsed: new Set(),
     mobileOpen: false,
+    keySetup: null,
   };
   const PAGE_SIZE = 100;
   const ROW_KEYS = ['content', 'floorsheets', 'rows', 'liveCompanyData', 'brokers', 'stocks', 'holidays', 'events', 'items', 'list', 'result', 'faqs'];
+  const QUERY_KEY = new URLSearchParams(location.search).get('api_key') || '';
+  let API_KEY = QUERY_KEY || localStorage.getItem('nepse_api_key') || '';
+  if (QUERY_KEY) {
+    try { localStorage.setItem('nepse_api_key', QUERY_KEY); } catch {}
+  }
+
+  function apiFetch(url, opts = {}) {
+    if (!API_KEY) return fetch(url, opts);
+    const headers = new Headers(opts.headers || {});
+    headers.set('X-Api-Key', API_KEY);
+    return fetch(url, { ...opts, headers });
+  }
 
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -970,7 +1077,7 @@
         opts.headers['Content-Type'] = 'application/json';
         opts.body = JSON.stringify(req.body);
       }
-      const res = await fetch(req.url, opts);
+      const res = await apiFetch(req.url, opts);
       const ms = Math.round(performance.now() - t0);
       const text = await res.text();
       let parsed;
@@ -978,6 +1085,7 @@
       catch { parsed = { _raw: text }; }
       if (state.abort !== ctrl) return;
       state.result = { status: res.status, ok: res.ok, body: parsed, ms, at: new Date(), url: req.url, method: req.method, bytes: new Blob([text]).size };
+      if (res.status === 401 && !API_KEY) openKeyModal();
     } catch (e) {
       if (e.name === 'AbortError') return;
       state.result = { status: 0, ok: false, body: { success: false, code: 'NETWORK_ERROR', message: String(e.message || e), data: null }, ms: Math.round(performance.now() - t0), at: new Date(), url: req.url, method: req.method, bytes: 0 };
@@ -1303,6 +1411,93 @@
     if (autoFetch) fetchData();
   }
 
+  // --------------------------------------------------------------- api key ---
+  function renderKeyState() {
+    const has = !!API_KEY;
+    const btn = $('keyBtn');
+    if (!btn) return;
+    btn.classList.toggle('has-key', has);
+    $('keyBtnLabel').textContent = has ? 'Key ready' : 'API key';
+    const status = $('keyStatus');
+    if (status) {
+      status.classList.toggle('ready', has);
+      status.textContent = has ? `Active key · ${API_KEY.slice(0, 12)}…` : 'No key saved · open mode (key optional)';
+    }
+    const input = $('keyInput');
+    if (input && document.activeElement !== input) input.value = API_KEY;
+    const snippet = $('keySnippet');
+    if (snippet) {
+      if (has) {
+        const setup = state.keySetup;
+        const base = location.origin;
+        snippet.innerHTML = setup
+          ? `<b>Header</b> <code>X-Api-Key: ${esc(API_KEY)}</code><br><b>Env</b> ${esc(setup.env || `NEPSE_API_KEY=${API_KEY}`)}<br><b>curl</b> ${esc(setup.curlExample || `curl -H 'X-Api-Key: ${API_KEY}' '${base}/raw/market-status'`)}<br><b>Explorer</b> ${esc(setup.explorerUrl || `${base}/explorer?api_key=${API_KEY}`)}`
+          : `<b>Header</b> <code>X-Api-Key: ${esc(API_KEY)}</code><br><b>Query</b> ?api_key=${esc(API_KEY)}<br><b>Catalog</b> ${esc(base + '/catalog')}`;
+        snippet.classList.add('show');
+      } else {
+        snippet.classList.remove('show');
+        snippet.innerHTML = '';
+      }
+    }
+  }
+
+  function openKeyModal() {
+    $('keyModalBackdrop').classList.add('show');
+    renderKeyState();
+    setTimeout(() => $('keyInput')?.focus(), 60);
+  }
+  function closeKeyModal() {
+    $('keyModalBackdrop').classList.remove('show');
+  }
+
+  function applyKey(key, setup) {
+    API_KEY = key || '';
+    state.keySetup = setup || null;
+    try {
+      if (API_KEY) localStorage.setItem('nepse_api_key', API_KEY);
+      else localStorage.removeItem('nepse_api_key');
+    } catch {}
+    renderKeyState();
+  }
+
+  async function generateKey() {
+    const btn = $('keyGenerateBtn');
+    btn.disabled = true;
+    btn.textContent = 'Generating…';
+    try {
+      const res = await fetch('/keys/quick', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      const payload = await res.json();
+      if (!payload.success) throw new Error(payload.message || 'Could not create key');
+      applyKey(payload.data.key, payload.data);
+      toast('All-access key created — saved in this browser');
+      if (state.current) fetchData();
+    } catch (e) {
+      toast(String(e.message || e));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Generate all-access key';
+    }
+  }
+
+  async function saveKeyFromInput() {
+    const val = $('keyInput').value.trim();
+    if (!val) { applyKey('', null); toast('Key cleared'); return; }
+    try {
+      const res = await fetch('/keys/me', { headers: { 'X-Api-Key': val } });
+      const payload = await res.json();
+      if (!res.ok || !payload.success) throw new Error(payload.message || 'Key not recognized');
+      applyKey(val, null);
+      toast(`Key active · ${payload.data.name || payload.data.id}`);
+      if (state.current) fetchData();
+    } catch (e) {
+      toast(String(e.message || e));
+    }
+  }
+
   // ------------------------------------------------------------- mobile/UI ---
   function openMobile() {
     state.mobileOpen = true;
@@ -1349,6 +1544,17 @@
     });
     $('menuBtn').addEventListener('click', () => state.mobileOpen ? closeMobile() : openMobile());
     $('backdrop').addEventListener('click', closeMobile);
+    $('keyBtn').addEventListener('click', openKeyModal);
+    $('keyCloseBtn').addEventListener('click', closeKeyModal);
+    $('keyModalBackdrop').addEventListener('click', (e) => { if (e.target === $('keyModalBackdrop')) closeKeyModal(); });
+    $('keyGenerateBtn').addEventListener('click', generateKey);
+    $('keySaveBtn').addEventListener('click', saveKeyFromInput);
+    $('keyInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveKeyFromInput(); } });
+    $('keyCopyBtn').addEventListener('click', () => {
+      const v = $('keyInput').value.trim() || API_KEY;
+      if (v) copyText(v, 'API key copied'); else toast('No key yet');
+    });
+    $('keyForgetBtn').addEventListener('click', () => { applyKey('', null); $('keyInput').value = ''; toast('Key cleared'); });
     document.addEventListener('keydown', (e) => {
       if (e.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) {
         e.preventDefault();
@@ -1357,7 +1563,8 @@
         $('datasetSearch').select();
       }
       if (e.key === 'Escape') {
-        if (state.mobileOpen) closeMobile();
+        if ($('keyModalBackdrop').classList.contains('show')) closeKeyModal();
+        else if (state.mobileOpen) closeMobile();
         else if (document.activeElement === $('datasetSearch')) { $('datasetSearch').value = ''; renderNav(); $('datasetSearch').blur(); }
       }
     });
@@ -1380,9 +1587,10 @@
 
   async function init() {
     bindEvents();
+    renderKeyState();
     renderNav();
     try {
-      const res = await fetch('/catalog');
+      const res = await apiFetch('/catalog');
       const payload = await res.json();
       if (!payload.success) throw new Error(payload.message || 'Catalog failed to load');
       state.catalog = payload.data;
