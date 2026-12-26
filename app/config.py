@@ -71,6 +71,8 @@ class Settings:
     CJ: str = "https://sharehubnepal.com/data/api/v1"   # day-wise/paged data API
     IR: str = "https://sharehubnepal.com/live/api/v2"   # live home summary API
     vH: str = "https://sharehubnepal.com/live/api/v1"   # live floorsheet & market-status API
+    oS: str = "https://arthakendra.com/api/v1"          # public stock news API
+    aC: str = "https://sharehubnepal.com/account/api/v1"  # public broker reviews/ratings API
 
     # NEPSE market session: Sunday–Thursday, 11:00–15:00 NPT (Nepal Time UTC+05:45)
     # Changed/closed days are handled via /market/status from upstream.
@@ -85,4 +87,6 @@ def get_settings() -> Settings:
     s.CJ = s.upstream_host + "/data/api/v1"
     s.IR = s.upstream_host + "/live/api/v2"
     s.vH = s.upstream_host + "/live/api/v1"
+    s.oS = os.getenv("NEPSE_ARTHAKENDRA_HOST", "https://arthakendra.com").rstrip("/") + "/api/v1"
+    s.aC = s.upstream_host + "/account/api/v1"
     return s

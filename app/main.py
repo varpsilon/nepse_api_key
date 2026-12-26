@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 import asyncio
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from .config import get_settings
 from .errors import ApiError, UpstreamError
@@ -14,6 +15,11 @@ from .timeutils import is_market_open, today_npt
 from .upstream import close_client
 from .cache import get_cache
 from .routers.nepse import router
+from .routers.catalog import router as catalog_router
+from .services.raw_datasets import DATASETS
+
+_STATIC_DIR = Path(__file__).resolve().parent / "static"
+_EXPLORER_HTML = _STATIC_DIR / "explorer.html"
 
 
 @asynccontextmanager
@@ -45,8 +51,11 @@ def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
         title="NEPSE Data API (local, free, unlimited requests)",
-        description="Drop-in replacement for ShareHub NEPSE Data API — no key, no rate limits, no allow-list.",
-        version="1.0.0",
+        description=(
+            "Drop-in replacement for ShareHub NEPSE Data API — no key, no rate limits, "
+            "no allow-list — plus a full-field raw dataset catalog and live explorer."
+        ),
+        version="1.1.0",
         lifespan=lifespan,
         docs_url="/docs",
         redoc_url=None,
@@ -76,6 +85,12 @@ def create_app() -> FastAPI:
         )
 
     app.include_router(router, prefix="/data/api/v1/nepse-data")
+    app.include_router(catalog_router)
+
+    @app.get("/", include_in_schema=False)
+    @app.get("/explorer", include_in_schema=False)
+    async def explorer():
+        return FileResponse(_EXPLORER_HTML, media_type="text/html; charset=utf-8")
 
     @app.get("/health", include_in_schema=False)
     async def health():
@@ -86,6 +101,8 @@ def create_app() -> FastAPI:
             "marketOpen": is_market_open(),
             "cache": c,
             "asOf": today_npt(),
+            "datasets": len(DATASETS),
+            "explorer": "/explorer",
         }
 
     return app

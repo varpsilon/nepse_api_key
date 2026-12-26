@@ -28,6 +28,20 @@ def _headers() -> dict:
     }
 
 
+def _host_headers(url: str) -> dict:
+    """Browser-like headers matching the upstream site that owns ``url``."""
+    h = _headers()
+    try:
+        from urllib.parse import urlsplit
+        host = (urlsplit(url).hostname or "").lower()
+    except Exception:
+        host = ""
+    if host.endswith("arthakendra.com"):
+        h["Referer"] = "https://arthakendra.com/"
+        h["Origin"] = "https://arthakendra.com"
+    return h
+
+
 async def get_client() -> httpx.AsyncClient:
     global _client, _semaphore
     s = get_settings()
@@ -57,17 +71,30 @@ async def close_client():
     _semaphore = None
 
 
-async def _fetch_raw(url: str, params: dict | None, label: str) -> httpx.Response:
+async def _fetch_raw(
+    url: str,
+    params: dict | list[tuple[str, Any]] | None,
+    label: str,
+    *,
+    method: str = "GET",
+    json_body: Any = None,
+) -> httpx.Response:
     s = get_settings()
     sem = await get_semaphore()
     client = await get_client()
     last_exc: Exception | None = None
     backoff = s.backoff
+    headers = _host_headers(url)
 
     for attempt in range(1, s.retries + 1):
         try:
             async with sem:
-                r = await client.get(url, params=params, timeout=s.timeout)
+                if method.upper() == "POST":
+                    r = await client.post(
+                        url, params=params, json=json_body, headers=headers, timeout=s.timeout
+                    )
+                else:
+                    r = await client.get(url, params=params, headers=headers, timeout=s.timeout)
             if r.status_code == 200:
                 return r
             if r.status_code in (429, 500, 502, 503, 504):
@@ -94,7 +121,7 @@ async def _fetch_raw(url: str, params: dict | None, label: str) -> httpx.Respons
     raise UpstreamError("UPSTREAM_ERROR", f"{label}: upstream request failed after {s.retries} attempts", 503)
 
 
-async def get_json(url: str, params: dict | None = None, *, label: str = "upstream") -> Any:
+async def get_json(url: str, params: dict | list[tuple[str, Any]] | None = None, *, label: str = "upstream") -> Any:
     r = await _fetch_raw(url, params, label)
     try:
         return r.json()
@@ -102,7 +129,21 @@ async def get_json(url: str, params: dict | None = None, *, label: str = "upstre
         raise UpstreamError("UPSTREAM_BAD_JSON", f"{label}: invalid JSON from upstream", 503, str(e))
 
 
-async def get_text(url: str, params: dict | None = None, *, label: str = "upstream") -> str:
+async def post_json(
+    url: str,
+    json_body: Any = None,
+    params: dict | list[tuple[str, Any]] | None = None,
+    *,
+    label: str = "upstream",
+) -> Any:
+    r = await _fetch_raw(url, params, label, method="POST", json_body=json_body)
+    try:
+        return r.json()
+    except Exception as e:
+        raise UpstreamError("UPSTREAM_BAD_JSON", f"{label}: invalid JSON from upstream", 503, str(e))
+
+
+async def get_text(url: str, params: dict | list[tuple[str, Any]] | None = None, *, label: str = "upstream") -> str:
     r = await _fetch_raw(url, params, label)
     return r.text
 

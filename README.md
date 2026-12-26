@@ -50,6 +50,7 @@ docker compose up -d --build               # -> http://localhost:8000, broker ca
 ```
 
 Interactive docs: <http://localhost:8000/docs> · Health/stats: <http://localhost:8000/health>
+· Live dataset explorer: <http://localhost:8000/explorer> (also at `/`)
 
 Smoke test all endpoints against a running server:
 
@@ -121,6 +122,136 @@ heuristic.
 
 ---
 
+## Field Atlas — every public dataset, live
+
+Open the browser explorer at **`/`** (or **`/explorer`**). It lists all **43**
+confirmed public ShareHub / Arthakendra datasets, builds validated requests from
+their parameters, fetches live data through the cached raw layer, and shows the
+complete payload as a table or syntax-highlighted JSON plus the observed field
+schema. A dataset is also directly linkable, e.g. `/explorer#floorsheet`.
+
+Two additive JSON APIs power the explorer and are equally usable directly:
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /catalog` | All 43 datasets with category, description, upstream host/path, parameter specs/defaults/enums, POST body schema, example URL, and observed `topFields` / `fields` / `nestedFields`. Supports `?category=` and `?search=` filters. |
+| `GET /catalog/{dataset}` | One catalog entry. |
+| `GET /raw` | Compact index of all raw dataset endpoints. |
+| `GET /raw/{dataset}` | Fetch a dataset. Path parameters may be passed as `?symbol=NABIL` or path-style `/raw/{dataset}/NABIL`. |
+| `GET /raw/{dataset}/{value}` | Path-style form for datasets with a path parameter (e.g. `/raw/company-profile/NABIL`, `/raw/market-depth/131`). |
+| `POST /raw/fundamental-selected-quarters` | JSON body `{"quarterFiscalYears":[{"symbol":"NABIL","quarter":"q1","fiscalYear":"083/084"}]}`. |
+
+Raw responses use the same local envelope (`success, code, message, data, mask`).
+The upstream envelope is unwrapped, and the complete inner `data` is passed
+through **verbatim** — every upstream field is preserved, including fields that
+are not yet listed in the catalog. Unknown query parameters return `400`, unknown
+datasets return `404`, wrong methods return `405`, and invalid page/size/enum/
+date/bool/body values fail locally before any upstream call. All raw fetches use
+the shared TTL cache, single-flight refresh, stale fallback, retries, browser
+headers and bounded upstream concurrency. `GET /raw` and `/catalog` are
+discovery endpoints; all actual data lives under `/raw/{dataset}`.
+
+All parameters are optional unless marked `*`; paginated datasets default to
+`Page=1, Size=100` (1–500), v1 floorsheet/bulk-transactions use `page`/`pageSize`,
+and stock news uses `limit` for page size. Parameters accept either canonical or
+lowercase names where applicable.
+
+### Market & Live
+
+| Dataset (`/raw/…`) | Method | Params |
+|---|---|---|
+| `market-status` | GET | — |
+| `home-page-data` | GET | — |
+| `todays-price` | GET | — |
+| `mini-screener` | GET | — |
+| `market-depth` | GET | path `{securityId}` (numeric NEPSE id) |
+| `circuit-setup` | GET | — |
+| `intraday-graph` | GET | path `{symbol}` |
+
+### Stocks & Securities
+
+| Dataset (`/raw/…`) | Method | Params |
+|---|---|---|
+| `technical-ratings` | GET | path `{symbol}` |
+| `security-peers` | GET | path `{symbol}` |
+
+### Price History
+
+| Dataset (`/raw/…`) | Method | Params |
+|---|---|---|
+| `price-history` | GET | `Symbol*`, `Page`, `Size` |
+| `price-history-change-summary` | GET | path `{symbol}` |
+| `high-low-52w` | GET | — |
+| `top-gainers-losers` | GET | `duration` (`2D,3D,5D,7D,1W,1M,3M,4M,6M,1Y`), `type` (`GAINERS,LOSERS`) |
+
+### Indices
+
+| Dataset (`/raw/…`) | Method | Params |
+|---|---|---|
+| `index-list` | GET | `Page`, `Size` |
+| `index-datewise` | GET | `IndexId` (default `1`), `Page`, `Size` |
+
+### Fundamentals
+
+| Dataset (`/raw/…`) | Method | Params |
+|---|---|---|
+| `fundamental-keys` | GET | path `{sectorId}` |
+| `fundamental-values` | GET | path `{symbol}`; `compareType` |
+| `fundamental-industry-average` | GET | path `{symbol}`; `quarter`, `keys` |
+| `fundamental-selected-quarters-by-id` | GET | path `{symbol}`; `quarters*` (repeat `?quarters=7188&quarters=6079`) |
+| `fundamental-selected-quarters` | POST | body `quarterFiscalYears[]{symbol, quarter(q1–q4), fiscalYear}` |
+
+### Corporate Actions & Filings
+
+| Dataset (`/raw/…`) | Method | Params |
+|---|---|---|
+| `company-list` | GET | `Page`, `Size`, `Search`, `SectorId` |
+| `company-profile` | GET | path `{symbol}` (complete RSC page payload) |
+| `dividends` | GET | `FiscalYear`, `Symbol`, `ListedStocksOnly`, `SectorId`, `InstrumentId`, `IsPromoter`, `Search`, `OrderBy`, `Order`, `Page`, `Size` |
+| `public-offerings` | GET | `For`, `Type`, `Symbol`, `Search`, `OrderBy`, `Order`, `Page`, `Size` |
+| `announcements` | GET | `Symbol`, `IsEvent`, `Type`, `Category`, `Source`, `DateFrom`, `DateTo`, `Page`, `Size` |
+| `stock-actions` | GET | `Symbol`, `Category`, `Severity`, `BadgeType`, `Code`, `SessionDate`, `Page`, `Size` |
+| `stock-actions-summary` | GET | `date`, `symbol` |
+| `stock-actions-codes` | GET | — |
+| `holidays` | GET | `year`, `Page`, `Size` |
+| `holiday-today` | GET | — |
+| `featured-items` | GET | `Page`, `Size` |
+| `margin-trade` | GET | `from`, `to`, `Symbol` |
+
+### Floorsheet & Trades
+
+| Dataset (`/raw/…`) | Method | Params |
+|---|---|---|
+| `floorsheet` | GET | `Page`, `Size`, `Symbol`, `BuyerId`, `SellerId`, `orderBy`, `order` |
+| `floorsheet-v1` | GET | `page` (0-based), `pageSize`, `date` |
+| `bulk-transactions` | GET | `date`, `Symbol`, `page`, `pageSize`, `MinimumQuantity`, `BuyerBroker`, `SellerBroker`, `EquityOnly` |
+| `bulk-transactions-mkt` | GET | `date`, `Symbol`, `brokerId` |
+| `unusual-trades` | GET | `date` |
+| `rate-trade-breakdown` | GET | `Symbol*`, `date` |
+
+### Brokers
+
+| Dataset (`/raw/…`) | Method | Params |
+|---|---|---|
+| `brokers` | GET | `Page`, `Size` |
+| `brokers-all` | GET | — |
+| `broker-mini-analysis` | GET | — |
+| `broker-ratings` | GET | `BrokerId`, `Page`, `Size` |
+
+### News & Content
+
+| Dataset (`/raw/…`) | Method | Params |
+|---|---|---|
+| `stock-news` | GET | `companySymbol` (alias `symbol`), `search`, `page`/`Page`, `limit` |
+
+Raw upstream sources: ShareHub data API (`/data/api/v1`), live API
+(`/live/api/v1`, `/live/api/v2`), account API (`/account/api/v1`),
+Arthakendra news API (`arthakendra.com/api/v1`) and the public company page RSC
+payload. Explore the catalog's `fields`/`nestedFields` for the complete observed
+schema of each dataset.
+
+---
+
 ## How computed endpoints work
 
 | Endpoint(s) | Source |
@@ -184,6 +315,7 @@ Please be considerate.
 | Variable | Default | Meaning |
 |---|---|---|
 | `NEPSE_UPSTREAM_HOST` | `https://sharehubnepal.com` | Upstream base host |
+| `NEPSE_ARTHAKENDRA_HOST` | `https://arthakendra.com` | Host for Arthakendra's public stock-news API |
 | `NEPSE_UPSTREAM_UA` | Chrome UA | User-Agent sent upstream (ShareHub is behind Cloudflare; a browser UA is required) |
 | `NEPSE_UPSTREAM_TIMEOUT` | `40` | Per-request timeout (s) |
 | `NEPSE_UPSTREAM_RETRIES` | `3` | Attempts per upstream request |
@@ -247,6 +379,13 @@ Same envelope with `success: false`, HTTP status and `code`:
   `lastId` is the cursor for the next call (or `null` when the page is empty).
 * **`/price-volume`** compares the latest session with the previous trading
   day's floorsheet-derived volume. It does not require a paid endpoint.
+* **Field Atlas / raw pass-through.** The 43 raw datasets under `/raw/{dataset}`
+  are confirmed public ShareHub/Arthakendra endpoints (private logged-in routes
+  that require auth are excluded). Their observed fields are documented in the
+  catalog and `app/services/dataset_fields.py`; because the payload itself is
+  passed through untouched, newly added upstream fields appear immediately.
+  ShareHub's public APIs are undocumented and can change without notice; if a
+  dataset moves or changes parameters, update `app/services/raw_datasets.py`.
 * **Dependencies on ShareHub's public endpoints.** They are undocumented and can
   change without notice; if something moves, update `app/services/data.py`.
   This project is not affiliated with ShareHub Nepal.
@@ -264,9 +403,14 @@ app/
   rsc.py                React Server Component payload extraction
   envelope.py, errors.py, timeutils.py, validation.py
   routers/nepse.py      all /data/api/v1/nepse-data endpoints
+  routers/catalog.py    /catalog, /catalog/{dataset}, /raw/{dataset}
   routers/_helpers.py   pagination helpers
+  static/explorer.html  Field Atlas browser UI served at / and /explorer
   services/
     data.py             cached upstream fetchers
+    raw_datasets.py     43-dataset registry, typed validation, catalog metadata
+    raw_service.py      cached raw pass-through fetcher (TTL/single-flight/stale)
+    dataset_fields.py   observed field schemas for all 43 datasets
     brokers.py          floorsheet -> daily & period broker aggregates (disk cache)
     floorsheet_service.py contractId cursor pagination
     profile.py          company profile merger (RSC + mini screener + company list)

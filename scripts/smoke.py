@@ -20,10 +20,19 @@ BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8000"
 PREFIX = "/data/api/v1/nepse-data"
 
 
-def call(path: str, expect: int = 200, timeout: int = 900):
-    url = BASE + path if path.startswith(("/health", "/data/")) else BASE + PREFIX + path
+def call(path: str, expect: int = 200, timeout: int = 900, *, method: str = "GET", json_body=None):
+    url = (
+        BASE + path
+        if path.startswith(("/health", "/data/", "/catalog", "/raw", "/explorer"))
+        else BASE + PREFIX + path
+    )
     t = time.time()
-    req = urllib.request.Request(url)
+    data = None
+    headers = {}
+    if json_body is not None:
+        data = json.dumps(json_body).encode()
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             status = r.status
@@ -41,6 +50,9 @@ def call(path: str, expect: int = 200, timeout: int = 900):
     if path == "/health":
         ok = ok and isinstance(body, dict) and body.get("status") == "ok"
         note = f"status={body.get('status')}" if isinstance(body, dict) else ""
+    elif path.startswith("/explorer"):
+        ok = ok and b"Request builder" in raw and b"Field" in raw
+        note = f"html[{len(raw)} bytes]"
     elif isinstance(body, dict):
         if status == 200:
             ok = ok and body.get("success") is True and "mask" in body
@@ -59,8 +71,11 @@ def call(path: str, expect: int = 200, timeout: int = 900):
 
 def main():
     results = []
-    # health
+    # health / explorer / catalog
     results.append(call("/health")[0])
+    results.append(call("/explorer")[0])
+    results.append(call("/catalog")[0])
+    results.append(call("/raw")[0])
     # P1
     results.append(call("/market")[0])
     results.append(call("/stock-prices")[0])
@@ -103,11 +118,28 @@ def main():
     # custom period (first cold call may take a while for 30D / 1Y)
     for p in ("7D", "15D", "30D"):
         results.append(call(f"/broker-analysis?period={p}")[0])
+    # raw full-field pass-through datasets
+    results.append(call("/raw/market-status")[0])
+    results.append(call("/raw/stock-news?limit=2")[0])
+    results.append(call("/raw/broker-ratings?Page=1&Size=2")[0])
+    results.append(call("/raw/top-gainers-losers?duration=1W&type=GAINERS")[0])
+    results.append(call("/raw/dividends?Page=1&Size=2")[0])
+    results.append(call("/raw/company-profile/NABIL")[0])
+    results.append(call("/raw/fundamental-values/NABIL")[0])
+    results.append(call("/raw/floorsheet?Page=1&Size=2")[0])
+    results.append(call("/raw/fundamental-selected-quarters-by-id/NABIL?quarters=7188&quarters=6079")[0])
+    results.append(call(
+        "/raw/fundamental-selected-quarters",
+        method="POST",
+        json_body={"quarterFiscalYears": [{"symbol": "NABIL", "quarter": "q1", "fiscalYear": "083/084"}]},
+    )[0])
     # error contracts
     results.append(call("/index-charts/NEPSE?time=9Y", expect=400)[0])
     results.append(call("/high-low/UNKNOWN_SYMBOL", expect=400)[0])
     results.append(call("/stocks?sortBy=bogus", expect=400)[0])
     results.append(call("/floorsheet?size=5000", expect=400)[0])
+    results.append(call("/raw/not-a-dataset", expect=404)[0])
+    results.append(call("/raw/dividends?Page=0", expect=400)[0])
     results.append(call("/my-ip")[0])
 
     passed = sum(1 for r in results if r)
