@@ -64,7 +64,7 @@ def _body_key_type(body: dict):
 async def create_key(request: Request):
     _admin_guard(request)
     body = await _json_obj(request)
-    allowed = {"name", "scopes", "expiresInDays", "rateLimitPerMinute", "type", "keyType"}
+    allowed = {"name", "scopes", "expiresInDays", "rateLimitPerMinute", "dailyLimit", "type", "keyType"}
     extra = [k for k in body if k not in allowed]
     if extra:
         raise ApiError(400, "INVALID_PARAM", f"Unknown field(s): {', '.join(map(str, extra))}")
@@ -73,6 +73,7 @@ async def create_key(request: Request):
         scopes=body.get("scopes"),
         expires_in_days=body.get("expiresInDays"),
         rate_limit_per_minute=body.get("rateLimitPerMinute"),
+        daily_limit=body.get("dailyLimit"),
         key_type=_body_key_type(body),
     )
     return ok(rec)
@@ -89,7 +90,7 @@ async def quick_key(request: Request):
         raise ApiError(400, "INVALID_JSON", "Request body must be valid JSON")
     if not isinstance(body, dict):
         raise ApiError(400, "INVALID_PARAM", "Request body must be a JSON object")
-    allowed = {"name", "scopes", "expiresInDays", "rateLimitPerMinute", "type", "keyType"}
+    allowed = {"name", "scopes", "expiresInDays", "rateLimitPerMinute", "dailyLimit", "type", "keyType"}
     extra = [k for k in body if k not in allowed]
     if extra:
         raise ApiError(400, "INVALID_PARAM", f"Unknown field(s): {', '.join(map(str, extra))}")
@@ -98,6 +99,7 @@ async def quick_key(request: Request):
         scopes=body.get("scopes"),
         expires_in_days=body.get("expiresInDays"),
         rate_limit_per_minute=body.get("rateLimitPerMinute"),
+        daily_limit=body.get("dailyLimit"),
         key_type=_body_key_type(body),
     )
     key = rec["key"]
@@ -179,7 +181,7 @@ async def list_key_types():
         "usage": {
             "quick": "POST /keys/quick  body: {\"type\":\"v2\"}",
             "admin": "POST /keys  body: {\"type\":\"research\",\"name\":\"team-key\"}",
-            "overrides": "Any of scopes, expiresInDays, rateLimitPerMinute override the preset.",
+            "overrides": "Any of scopes, expiresInDays, rateLimitPerMinute, dailyLimit override the preset.",
         },
         "auth": {
             "headers": ["X-Api-Key: <key>", "Authorization: Bearer <key>"],

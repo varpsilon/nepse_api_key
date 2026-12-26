@@ -41,6 +41,7 @@ KEY_TYPES: dict[str, dict] = {
         "description": "All endpoints (V1, V2, raw, batch, bundles, analytics) with no per-key rate limit.",
         "scopes": ["*"],
         "rateLimitPerMinute": 0,
+        "dailyLimit": 0,
         "expiresInDays": None,
         "bestFor": "Local apps, notebooks, trusted internal jobs.",
         "examplePath": "/raw/market-status",
@@ -51,6 +52,7 @@ KEY_TYPES: dict[str, dict] = {
         "description": "All endpoints with a fair-use per-key rate limit of 180 requests/minute.",
         "scopes": ["*"],
         "rateLimitPerMinute": 180,
+        "dailyLimit": 50000,
         "expiresInDays": None,
         "bestFor": "Websites and production apps with shared traffic.",
         "examplePath": "/raw/market-status",
@@ -61,6 +63,7 @@ KEY_TYPES: dict[str, dict] = {
         "description": "ShareHub-compatible normalized API under /data/api/v1/nepse-data only.",
         "scopes": ["nepse:*"],
         "rateLimitPerMinute": 120,
+        "dailyLimit": 20000,
         "expiresInDays": None,
         "bestFor": "Drop-in ShareHub V1 replacements or migrations.",
         "examplePath": "/data/api/v1/nepse-data/market",
@@ -71,6 +74,7 @@ KEY_TYPES: dict[str, dict] = {
         "description": "V2 root API: market, stocks, indices, brokers, floorsheet, screener, indicators, analytics and WebSockets.",
         "scopes": ["v2:*"],
         "rateLimitPerMinute": 120,
+        "dailyLimit": 20000,
         "expiresInDays": None,
         "bestFor": "Dashboards, screening tools, technical analysis and WS clients.",
         "examplePath": "/market/status",
@@ -81,6 +85,7 @@ KEY_TYPES: dict[str, dict] = {
         "description": "Raw pass-through datasets under /raw/{dataset} only.",
         "scopes": ["raw:*"],
         "rateLimitPerMinute": 120,
+        "dailyLimit": 20000,
         "expiresInDays": None,
         "bestFor": "Data pipelines and field-level dataset explorers.",
         "examplePath": "/raw/market-status",
@@ -91,6 +96,7 @@ KEY_TYPES: dict[str, dict] = {
         "description": "All endpoints with a 120/min limit and automatic 30-day expiry.",
         "scopes": ["*"],
         "rateLimitPerMinute": 120,
+        "dailyLimit": 5000,
         "expiresInDays": 30,
         "bestFor": "Temporary analyst or research-agent access.",
         "examplePath": "/raw/market-status",
@@ -101,6 +107,7 @@ KEY_TYPES: dict[str, dict] = {
         "description": "All endpoints with a 60/min limit and automatic 7-day expiry.",
         "scopes": ["*"],
         "rateLimitPerMinute": 60,
+        "dailyLimit": 1000,
         "expiresInDays": 7,
         "bestFor": "Evaluations, demos and onboarding.",
         "examplePath": "/raw/market-status",
@@ -148,6 +155,7 @@ def key_type_public(key_type: str) -> dict | None:
         "description": preset["description"],
         "scopes": list(preset["scopes"]),
         "rateLimitPerMinute": preset["rateLimitPerMinute"],
+        "dailyLimit": preset["dailyLimit"],
         "expiresInDays": preset["expiresInDays"],
         "bestFor": preset["bestFor"],
         "examplePath": preset["examplePath"],
@@ -244,9 +252,24 @@ def _validate_rate(v: Any) -> int:
     return n
 
 
+def _validate_daily(v: Any) -> int:
+    if v is None:
+        return 0
+    if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+        raise ApiError(400, "INVALID_PARAM", "dailyLimit must be an integer")
+    try:
+        n = int(v)
+    except Exception:
+        raise ApiError(400, "INVALID_PARAM", "dailyLimit must be an integer")
+    if n < 0 or n > 10_000_000:
+        raise ApiError(400, "INVALID_PARAM", "dailyLimit must be between 0 and 10000000")
+    return n
+
+
 def public_record(rec: dict, *, key: str | None = None) -> dict:
     out = {k: v for k, v in rec.items() if k not in _PUBLIC_FIELDS_SKIP}
     out.setdefault("rateLimitPerMinute", 0)
+    out.setdefault("dailyLimit", 0)
     if key is not None:
         out["key"] = key
     return out
@@ -291,6 +314,9 @@ class ApiKeyStore:
                             rec.setdefault("lastUsedAt", None)
                             rec.setdefault("usageCount", 0)
                             rec.setdefault("rateLimitPerMinute", 0)
+                            rec.setdefault("dailyLimit", 0)
+                            rec.setdefault("dayUsageDate", None)
+                            rec.setdefault("dayUsageCount", 0)
                             rec.setdefault(
                                 "keyType",
                                 "universal"
@@ -342,6 +368,7 @@ class ApiKeyStore:
         scopes: list[str],
         expires_at: str | None,
         rate_limit: int,
+        daily_limit: int = 0,
         key_type: str = "custom",
         key_id: str | None = None,
     ) -> dict:
@@ -360,6 +387,9 @@ class ApiKeyStore:
             "lastUsedAt": None,
             "usageCount": 0,
             "rateLimitPerMinute": rate_limit,
+            "dailyLimit": daily_limit,
+            "dayUsageDate": None,
+            "dayUsageCount": 0,
         }
         self._keys[kid] = rec
         self._lookup[digest] = kid
@@ -388,6 +418,7 @@ class ApiKeyStore:
         scopes: Any = None,
         expires_in_days: Any = None,
         rate_limit_per_minute: Any = None,
+        daily_limit: Any = None,
         key_type: Any = None,
     ) -> dict:
         kt = normalize_key_type(key_type)
@@ -397,11 +428,15 @@ class ApiKeyStore:
             sc = _normalize_scopes(scopes)
             exp = _expiry_from_days(_validate_days(expires_in_days))
             rate = _validate_rate(rate_limit_per_minute)
+            daily = _validate_daily(daily_limit)
         else:
             preset = KEY_TYPES[kt]
             sc = _normalize_scopes(scopes if scopes is not None else preset["scopes"])
             rate = _validate_rate(
                 rate_limit_per_minute if rate_limit_per_minute is not None else preset["rateLimitPerMinute"]
+            )
+            daily = _validate_daily(
+                daily_limit if daily_limit is not None else preset["dailyLimit"]
             )
             days = _validate_days(
                 expires_in_days if expires_in_days is not None else preset["expiresInDays"]
@@ -410,7 +445,8 @@ class ApiKeyStore:
         nm = _validate_name(name if name is not None else (kt if kt != "custom" else "universal"))
         with self._lock:
             return self._insert(
-                self._new_key(), name=nm, scopes=sc, expires_at=exp, rate_limit=rate, key_type=kt
+                self._new_key(), name=nm, scopes=sc, expires_at=exp, rate_limit=rate,
+                daily_limit=daily, key_type=kt
             )
 
     def ensure_value(
@@ -421,6 +457,7 @@ class ApiKeyStore:
         scopes: Any = None,
         expires_in_days: Any = None,
         rate_limit_per_minute: Any = None,
+        daily_limit: Any = None,
         key_type: Any = None,
     ) -> dict:
         """Idempotently seed a key from a known secret (e.g. env bootstrap)."""
@@ -435,11 +472,15 @@ class ApiKeyStore:
             sc = _normalize_scopes(scopes)
             exp = _expiry_from_days(_validate_days(expires_in_days))
             rate = _validate_rate(rate_limit_per_minute)
+            daily = _validate_daily(daily_limit)
         else:
             preset = KEY_TYPES[kt]
             sc = _normalize_scopes(scopes if scopes is not None else preset["scopes"])
             rate = _validate_rate(
                 rate_limit_per_minute if rate_limit_per_minute is not None else preset["rateLimitPerMinute"]
+            )
+            daily = _validate_daily(
+                daily_limit if daily_limit is not None else preset["dailyLimit"]
             )
             days = _validate_days(
                 expires_in_days if expires_in_days is not None else preset["expiresInDays"]
@@ -455,13 +496,14 @@ class ApiKeyStore:
                 scopes=sc,
                 expires_at=exp,
                 rate_limit=rate,
+                daily_limit=daily,
                 key_type=kt,
             )
 
     def update(self, key_id: str, patch: dict) -> dict:
         if not isinstance(patch, dict):
             raise ApiError(400, "INVALID_PARAM", "Request body must be a JSON object")
-        allowed = {"name", "scopes", "active", "expiresInDays", "rateLimitPerMinute", "type", "keyType"}
+        allowed = {"name", "scopes", "active", "expiresInDays", "rateLimitPerMinute", "dailyLimit", "type", "keyType"}
         extra = [k for k in patch if k not in allowed]
         if extra:
             raise ApiError(400, "INVALID_PARAM", f"Unknown field(s): {', '.join(map(str, extra))}")
@@ -477,6 +519,7 @@ class ApiKeyStore:
                 rec["keyType"] = kt_req
                 rec["scopes"] = list(preset["scopes"])
                 rec["rateLimitPerMinute"] = preset["rateLimitPerMinute"]
+                rec["dailyLimit"] = preset["dailyLimit"]
                 rec["expiresAt"] = _expiry_from_days(preset["expiresInDays"])
             if "name" in patch:
                 rec["name"] = _validate_name(patch["name"])
@@ -491,7 +534,9 @@ class ApiKeyStore:
                 rec["expiresAt"] = None if v is None else _expiry_from_days(_validate_days(v))
             if "rateLimitPerMinute" in patch:
                 rec["rateLimitPerMinute"] = _validate_rate(patch["rateLimitPerMinute"])
-            if not kt_req and any(k in patch for k in ("scopes", "expiresInDays", "rateLimitPerMinute")):
+            if "dailyLimit" in patch:
+                rec["dailyLimit"] = _validate_daily(patch["dailyLimit"])
+            if not kt_req and any(k in patch for k in ("scopes", "expiresInDays", "rateLimitPerMinute", "dailyLimit")):
                 rec["keyType"] = "custom"
             self._save()
             return public_record(rec)
@@ -576,6 +621,44 @@ class ApiKeyStore:
                 return False, 0
             q.append(now)
             return True, max(0, limit - len(q))
+
+    def check_limits(self, key_id: str, minute_limit: int, daily_limit: int = 0, *, window_seconds: float = 60.0):
+        """Combined minute + UTC-day limit check.
+
+        Returns ``(allowed, minute_remaining, day_remaining, reason)`` where
+        reason is ``None``, ``"minute"`` or ``"daily"``.
+        """
+        now = time.monotonic()
+        day = _now_dt().date().isoformat()
+        with self._lock:
+            rec = self._keys.get(key_id)
+            if rec is not None:
+                if rec.get("dayUsageDate") != day:
+                    rec["dayUsageDate"] = day
+                    rec["dayUsageCount"] = 0
+                used = int(rec.get("dayUsageCount") or 0)
+            else:
+                used = 0
+            if daily_limit > 0 and used >= daily_limit:
+                return False, 0, 0, "daily"
+            q = self._windows[key_id]
+            cutoff = now - window_seconds
+            while q and q[0] <= cutoff:
+                q.popleft()
+            if minute_limit > 0 and len(q) >= minute_limit:
+                minute_remaining = 0
+                return False, minute_remaining, max(0, daily_limit - used) if daily_limit > 0 else 0, "minute"
+            if minute_limit > 0:
+                q.append(now)
+            minute_remaining = max(0, minute_limit - len(q)) if minute_limit > 0 else 0
+            used += 1
+            if rec is not None:
+                rec["dayUsageCount"] = used
+                if time.time() - self._last_usage_save >= 5.0:
+                    self._save()
+                    self._last_usage_save = time.time()
+            day_remaining = max(0, daily_limit - used) if daily_limit > 0 else 0
+            return True, minute_remaining, day_remaining, None
 
 
 _store: ApiKeyStore | None = None

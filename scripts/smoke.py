@@ -172,6 +172,7 @@ def main():
     results.append(call("/v2/stocks/NABIL/quote")[0])
     results.append(call("/v2/stocks/NABIL/history?time=1M")[0])
     results.append(call("/v2/stocks/NABIL/brokers?period=1D&top=5")[0])
+    results.append(call("/v2/stocks/quotes?symbols=NABIL,EBL")[0])
     results.append(call("/v2/floorsheet?size=5")[0])
     results.append(call("/v2/brokers?top=5")[0])
     results.append(call("/v2/brokers/49?period=1D")[0])

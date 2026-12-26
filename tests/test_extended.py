@@ -381,6 +381,44 @@ def test_optional_per_key_rate_limit(ext_client):
     assert ext_client.post("/keys", json={"rateLimitPerMinute": -1}).status_code == 400
 
 
+def test_daily_key_limit_headers_and_override(ext_client):
+    r = ext_client.post("/keys", json={"name": "daily", "scopes": ["*"], "dailyLimit": 2})
+    assert r.status_code == 200
+    rec = r.json()["data"]
+    assert rec["dailyLimit"] == 2
+    h = {"X-Api-Key": rec["key"]}
+
+    r1 = ext_client.get("/raw/market-status", headers=h)
+    assert r1.status_code == 200
+    assert r1.headers["x-ratelimit-day-limit"] == "2"
+    assert r1.headers["x-ratelimit-day-remaining"] == "1"
+
+    r2 = ext_client.get("/raw/market-status", headers=h)
+    assert r2.status_code == 200
+    assert r2.headers["x-ratelimit-day-remaining"] == "0"
+
+    r3 = ext_client.get("/raw/market-status", headers=h)
+    assert r3.status_code == 429
+    assert r3.json()["code"] == "RATE_LIMITED"
+    assert "daily limit exceeded" in r3.json()["message"]
+    assert int(r3.headers["retry-after"]) >= 1
+    assert r3.headers["x-ratelimit-day-remaining"] == "0"
+
+    # Presets expose daily caps and PATCH can clear/change them.
+    types = {t["type"]: t for t in ext_client.get("/keys/types").json()["data"]["types"]}
+    assert types["universal"]["dailyLimit"] == 0
+    assert types["standard"]["dailyLimit"] == 50000
+    assert types["trial"]["dailyLimit"] == 1000
+    assert ext_client.patch(f"/keys/{rec['id']}", json={"dailyLimit": 0}).status_code == 200
+    assert ext_client.get("/raw/market-status", headers=h).status_code == 200
+    assert ext_client.post("/keys", json={"dailyLimit": -1}).status_code == 400
+    assert ext_client.post("/keys", json={"dailyLimit": 10000001}).status_code == 400
+    r = ext_client.post("/keys", json={"type": "trial"})
+    assert r.json()["data"]["dailyLimit"] == 1000
+    r = ext_client.post("/keys", json={"type": "trial", "dailyLimit": 5})
+    assert r.json()["data"]["dailyLimit"] == 5
+
+
 # ------------------------------------------------------------------ batch ---
 def test_batch_fetches_concurrently_with_per_item_errors(ext_client):
     body = {

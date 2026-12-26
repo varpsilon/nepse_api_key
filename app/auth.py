@@ -5,6 +5,8 @@ When a valid key is supplied, its scopes are checked for data endpoints.
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
@@ -159,17 +161,29 @@ async def api_key_middleware(request: Request, call_next):
         )
 
     limit = int(rec.get("rateLimitPerMinute") or 0)
-    if limit > 0:
-        allowed, remaining = get_key_store().check_rate(str(rec.get("id")), limit)
+    daily_limit = int(rec.get("dailyLimit") or 0)
+    if limit > 0 or daily_limit > 0:
+        allowed, remaining, day_remaining, reason = get_key_store().check_limits(
+            str(rec.get("id")), limit, daily_limit
+        )
+        headers = {
+            "X-RateLimit-Limit": str(limit),
+            "X-RateLimit-Remaining": str(remaining),
+            "X-RateLimit-Day-Limit": str(daily_limit),
+            "X-RateLimit-Day-Remaining": str(day_remaining),
+        }
         if not allowed:
-            return _error(
-                429,
-                "RATE_LIMITED",
-                f"API key rate limit exceeded ({limit} requests/minute). Retry shortly.",
-                {"Retry-After": "60", "X-RateLimit-Limit": str(limit), "X-RateLimit-Remaining": "0"},
-            )
+            if reason == "daily":
+                now = datetime.now(timezone.utc)
+                tomorrow = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+                retry = max(1, int((tomorrow - now).total_seconds()))
+                message = f"API key daily limit exceeded ({daily_limit} requests/day UTC). Retry after {retry} seconds."
+            else:
+                retry = 60
+                message = f"API key rate limit exceeded ({limit} requests/minute). Retry shortly."
+            headers["Retry-After"] = str(retry)
+            return _error(429, "RATE_LIMITED", message, headers)
         response = await call_next(request)
-        response.headers["X-RateLimit-Limit"] = str(limit)
-        response.headers["X-RateLimit-Remaining"] = str(remaining)
+        response.headers.update(headers)
         return response
     return await call_next(request)

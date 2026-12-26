@@ -167,7 +167,7 @@ input:focus, select:focus { border-color: var(--brass); outline: none; box-shado
 .forge select { background-image: linear-gradient(45deg, transparent 50%, #b7c9bc 50%), linear-gradient(135deg, #b7c9bc 50%, transparent 50%); }
 .forge input::placeholder { color: #8ca093; }
 .forge input:focus, .forge select:focus { border-color: var(--brass-bright); box-shadow: 0 0 0 3px rgba(216, 170, 109, .16); }
-.type-meta { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--rule-dark); border-radius: 10px; overflow: hidden; margin: 2px 0 12px; background: rgba(255, 255, 255, .035); }
+.type-meta { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--rule-dark); border-radius: 10px; overflow: hidden; margin: 2px 0 12px; background: rgba(255, 255, 255, .035); }
 .type-meta div { padding: 9px 11px; border-right: 1px solid var(--rule-dark); min-width: 0; }
 .type-meta div:last-child { border-right: 0; }
 .type-meta span { display: block; font-family: var(--sans); font-size: 11px; letter-spacing: .01em; color: #8ea294; }
@@ -409,6 +409,7 @@ section.block { padding: clamp(66px, 9vh, 98px) 0; }
           <div class="type-meta" aria-live="polite">
             <div><span>Scopes</span><b id="metaScopes">*</b></div>
             <div><span>Rate / min</span><b id="metaRate">unlimited</b></div>
+            <div><span>Daily cap</span><b id="metaDaily">unlimited</b></div>
             <div><span>Expiry</span><b id="metaExpiry">never</b></div>
           </div>
           <p id="typeDescription" class="forge-foot" style="margin-top:-4px;margin-bottom:14px">All endpoints with no per-key limit.</p>
@@ -467,6 +468,7 @@ section.block { padding: clamp(66px, 9vh, 98px) 0; }
           <ul class="spec-list">
             <li><span>scopes</span><b id="frontScopes">*</b></li>
             <li><span>rate limit</span><b id="frontRate">unlimited</b></li>
+            <li><span>daily cap</span><b id="frontDaily">unlimited</b></li>
             <li><span>expires</span><b id="frontExpiry">never</b></li>
             <li><span>best for</span><b id="frontBest">Local apps, notebooks, trusted internal jobs.</b></li>
           </ul>
@@ -647,6 +649,7 @@ section.block { padding: clamp(66px, 9vh, 98px) 0; }
 
       function fmtRate(n) { return Number(n) > 0 ? `${Number(n)} / min` : 'unlimited'; }
       function fmtExpiry(days) { return days ? `${days} days` : 'never'; }
+      function fmtDaily(n) { return Number(n) > 0 ? Number(n).toLocaleString('en-US') : 'unlimited'; }
 
       function currentTypeInfo() {
         return state.types.find((t) => t.type === state.type) || state.types[0] || null;
@@ -659,12 +662,14 @@ section.block { padding: clamp(66px, 9vh, 98px) 0; }
         if (select && select.value !== info.type) select.value = info.type;
         $('metaScopes').textContent = (info.scopes || ['*']).join(', ');
         $('metaRate').textContent = fmtRate(info.rateLimitPerMinute);
+        $('metaDaily').textContent = fmtDaily(info.dailyLimit);
         $('metaExpiry').textContent = fmtExpiry(info.expiresInDays);
         $('typeDescription').textContent = info.description || '';
         $('frontTitle').textContent = info.label || info.type;
         $('frontDesc').textContent = info.description || '';
         $('frontScopes').textContent = (info.scopes || ['*']).join(', ');
         $('frontRate').textContent = fmtRate(info.rateLimitPerMinute);
+        $('frontDaily').textContent = fmtDaily(info.dailyLimit);
         $('frontExpiry').textContent = fmtExpiry(info.expiresInDays);
         $('frontBest').textContent = info.bestFor || '—';
         document.querySelectorAll('.type-row').forEach((row) => {

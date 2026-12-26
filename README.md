@@ -269,8 +269,8 @@ GET http://localhost:8000/data/api/v2/nepse-data/market/status  # ShareHub-style
 | Market | `GET /market/status`, `/market/summary`, `/market/overview`, `/market/statistics`, `/market/indices`, `/market/marcap`, `/market/marcap/history`, `/market/breadth`, `/market/sector-performance`, `/market/heatmap`, `/market/price-volume`, `/market/calendar` |
 | Rankings | `/market/gainers`, `/market/losers`, `/market/top-turnover`, `/market/top-volume`, `/market/top-transactions`, `/market/top-traded`, `/market/most-active`, `/market/52-week-highs`, `/market/52-week-lows`, `/market/all-time-highs`, `/market/all-time-lows` |
 | Indices | `/indices`, `/indices/nepse`, `/indices/sensitive`, `/indices/float`, `/indices/sensitive-float`, `/indices/sectors`, `/indices/contributions`, `/indices/{index}`, `/indices/{index}/history`, `/indices/{index}/chart`, `/indices/{index}/constituents`, `/indices/{index}/performance` |
-| Stocks | `/stocks`, `/stocks/screener` (fundamental/price/volume/range filters + sort), `/stocks/most-undervalued`, `/stocks/most-overvalued`, `/stocks/{symbol}`, `/stocks/{symbol}/quote`, `/stocks/{symbol}/ohlc`, `/stocks/{symbol}/history` (date range + daily/weekly/monthly interval), `/stocks/{symbol}/chart`, `/stocks/{symbol}/intraday`, `/stocks/{symbol}/52-week`, `/stocks/{symbol}/all-time-high-low`, `/stocks/{symbol}/market-depth`, `/stocks/{symbol}/trades`, `/stocks/{symbol}/statistics`, `/stocks/{symbol}/price-volume`, `/stocks/{symbol}/performance`, `/stocks/{symbol}/brokers` |
-| Floorsheet | `/floorsheet` (date + symbols/broker filters), `/floorsheet/statistics`, `/floorsheet/large-trades`, `/floorsheet/bulk`, `/floorsheet/stock/{symbol}`, `/floorsheet/broker/{broker_id}`, `/floorsheet/date/{date}`, `/floorsheet/{contract_id}` |
+| Stocks | `/stocks`, `/stocks/screener` (fundamental/price/volume/range filters + sort; `?format=csv` export), `/stocks/quotes?symbols=NABIL,EBL` (batch up to 50), `/stocks/most-undervalued`, `/stocks/most-overvalued`, `/stocks/{symbol}`, `/stocks/{symbol}/quote`, `/stocks/{symbol}/ohlc`, `/stocks/{symbol}/history` (date range + daily/weekly/monthly interval; `?format=csv`), `/stocks/{symbol}/chart`, `/stocks/{symbol}/intraday`, `/stocks/{symbol}/52-week`, `/stocks/{symbol}/all-time-high-low`, `/stocks/{symbol}/market-depth`, `/stocks/{symbol}/trades`, `/stocks/{symbol}/statistics`, `/stocks/{symbol}/price-volume`, `/stocks/{symbol}/performance`, `/stocks/{symbol}/brokers` |
+| Floorsheet | `/floorsheet` (date + symbols/broker filters; `?format=csv`), `/floorsheet/statistics`, `/floorsheet/large-trades`, `/floorsheet/bulk`, `/floorsheet/stock/{symbol}`, `/floorsheet/broker/{broker_id}`, `/floorsheet/date/{date}`, `/floorsheet/{contract_id}` |
 | Brokers | `/brokers`, `/brokers/rankings`, `/brokers/most-active`, `/brokers/{broker_id}` and `/branches`, `/activity`, `/buying`, `/selling`, `/net-position`, `/stocks`, `/history`, `/favourites` |
 | Companies | `/companies`, `/companies/{symbol}` and `/details`, `/sector`, `/capital`, `/ownership`, `/management`, `/financials`, `/announcements`, `/actions`, `/securities` |
 | Fundamentals & financials | `/fundamentals`, `/fundamentals/{symbol}`, `/financials/{symbol}` and `/quarterly`, `/annual`, `/balance-sheet`, `/income-statement`, `/cash-flow`, `/ratios`, `/history` |
@@ -294,6 +294,15 @@ tick-by-tick feeds. When `NEPSE_REQUIRE_KEY=1`, pass a key as `?api_key=...`,
 `v2:market`, `v2:stocks`, `v2:analytics`, as well as the existing `nepse:*`
 scopes (for example `nepse:read` or `nepse:market`). `/auth/*`, `/account/*`,
 `/system/health` and `/system/version` stay public when a key is required.
+
+**CSV exports:** append `?format=csv` to `GET /stocks/screener`,
+`GET /stocks/{symbol}/history`, or `GET /floorsheet` to download a CSV
+attachment instead of the JSON envelope. **Batch quotes:** `GET /stocks/quotes`
+accepts up to 50 comma-separated symbols and returns per-symbol successes and
+errors in one call. **Daily quotas:** key types carry a `dailyLimit`; when set,
+responses include `X-RateLimit-Day-Limit` and `X-RateLimit-Day-Remaining`
+(reset at UTC midnight) and over-limit calls return `429 RATE_LIMITED` with a
+`Retry-After` in seconds.
 
 **Accounts:** registration/login and account endpoints are local convenience
 features (password hashes via scrypt, session tokens hashed at rest, stored in
@@ -343,15 +352,15 @@ Instead of hand-picking scopes, issue a key from a named preset. `GET /keys/type
 is public and lists every type; `GET /keys/types/{type}` shows one. Both are
 also returned by `GET /setup`.
 
-| Type | Scopes | Rate/min | Expiry | Use for |
-|---|---|---:|---|---|
-| `universal` (default) | `*` | unlimited | none | local apps, notebooks, internal jobs |
-| `standard` | `*` | 180 | none | production websites/apps |
-| `v1` | `nepse:*` | 120 | none | ShareHub-compatible V1 only |
-| `v2` | `v2:*` | 120 | none | V2 root API, analytics, WebSockets |
-| `raw` | `raw:*` | 120 | none | raw `/raw/{dataset}` pipelines |
-| `research` | `*` | 120 | 30 days | temporary analyst/research access |
-| `trial` | `*` | 60 | 7 days | demos/evaluation |
+| Type | Scopes | Rate/min | Daily cap | Expiry | Use for |
+|---|---|---:|---:|---|---|
+| `universal` (default) | `*` | unlimited | unlimited | none | local apps, notebooks, internal jobs |
+| `standard` | `*` | 180 | 50,000 | none | production websites/apps |
+| `v1` | `nepse:*` | 120 | 20,000 | none | ShareHub-compatible V1 only |
+| `v2` | `v2:*` | 120 | 20,000 | none | V2 root API, analytics, WebSockets |
+| `raw` | `raw:*` | 120 | 20,000 | none | raw `/raw/{dataset}` pipelines |
+| `research` | `*` | 120 | 5,000 | 30 days | temporary analyst/research access |
+| `trial` | `*` | 60 | 1,000 | 7 days | demos/evaluation |
 
 ```bash
 # Issue a scoped V2 key in one call
@@ -368,7 +377,9 @@ curl http://127.0.0.1:8000/keys/types
 
 `type` (or `keyType`) is accepted by `POST /keys` and `POST /keys/quick`;
 `PATCH /keys/{id}` can switch a key to another type. Any explicit
-`scopes`, `expiresInDays` or `rateLimitPerMinute` overrides the preset. A key
+`scopes`, `expiresInDays`, `rateLimitPerMinute` or `dailyLimit` overrides the
+preset. Daily counters reset at UTC midnight and are reported with
+`X-RateLimit-Day-*` headers. A key
 with no type and custom scopes is recorded as `custom`. Old keys without a type
 load as `universal` when they have `*` scope and no limit/expiry, otherwise
 `custom`. Existing keyless behaviour is unchanged.
@@ -378,13 +389,13 @@ Management endpoints (JSON envelope; protected by `X-Admin-Key` only when
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /keys/quick` | One-call key setup for any type; optional body `{type, name, scopes, expiresInDays, rateLimitPerMinute}`. Returns `key`, `keyType`, `curlExample`, `env`, `explorerUrl`, `queryExample`, … |
+| `POST /keys/quick` | One-call key setup for any type; optional body `{type, name, scopes, expiresInDays, rateLimitPerMinute, dailyLimit}`. Returns `key`, `keyType`, `curlExample`, `env`, `explorerUrl`, `queryExample`, … |
 | `GET /keys/types` | Public list of key-type presets, scopes, limits, expiry and example paths. |
 | `GET /keys/types/{type}` | One key-type preset (aliases like `sharehub` → `v1` accepted). |
 | `POST /keys` | Create a key from a type or custom fields. Returns the full `key` once. |
 | `GET /keys` | List keys (prefix, keyType, scopes, usage, rate limit) and scope help. |
 | `GET /keys/me` | Show metadata for the key supplied on this request. |
-| `PATCH /keys/{id}` | Update `name`, `type`, `scopes`, `active`, `expiresInDays` or `rateLimitPerMinute`. |
+| `PATCH /keys/{id}` | Update `name`, `type`, `scopes`, `active`, `expiresInDays`, `rateLimitPerMinute` or `dailyLimit`. |
 | `POST /keys/{id}/rotate` | Generate a new secret for the same key record; old secret stops working. |
 | `DELETE /keys/{id}` | Revoke/delete a key. |
 | `GET /setup` | Public quick-start metadata, key types and key/auth/explorer URLs. |
@@ -395,8 +406,9 @@ Scope examples: `*` (everything), `raw:*` / `raw:read` / `raw:floorsheet`,
 `bundle:*` / `bundle:stock` / `bundle:market`, `analytics:*` /
 `analytics:indicators`. When a valid key is supplied, its scopes are enforced;
 without a key the legacy open API remains available unless
-`NEPSE_REQUIRE_KEY=1`. Optional `rateLimitPerMinute` returns `429 RATE_LIMITED`
-with `Retry-After` and `X-RateLimit-*` headers; `0` means unlimited. Keys
+`NEPSE_REQUIRE_KEY=1`. Optional `rateLimitPerMinute` and `dailyLimit` return
+`429 RATE_LIMITED` with `Retry-After` and `X-RateLimit-*` /
+`X-RateLimit-Day-*` headers; `0` means unlimited. Keys
 persist in `.cache/nepse_api/api_keys.json` (override with `NEPSE_KEY_FILE`).
 The explorer accepts `/explorer?api_key=<key>` and lets you generate/save a key
 from its topbar.

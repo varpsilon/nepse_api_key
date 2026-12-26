@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.cache import get_cache
 from app.config import get_settings
+from app.errors import ApiError
 from app.main import create_app
 from app.services import data as upstream
 from app.services import securities as sec
@@ -378,6 +379,53 @@ def test_v2_stock_trades_uses_floorsheet_ext(monkeypatch):
     out = asyncio.run(sec.stock_trades("TEST"))
     assert out["symbol"] == "TEST"
     assert out["count"] == 1
+
+
+def test_v2_batch_quotes_and_csv_exports(v2_client, monkeypatch):
+    async def fake_quote(symbol):
+        if symbol == "BAD":
+            raise ApiError(400, "INVALID_SYMBOL", "Unknown symbol 'BAD'")
+        return {"symbol": symbol, "name": "Test Corp", "ltp": 123.5}
+
+    monkeypatch.setattr(sec, "stock_quote", fake_quote)
+    r = v2_client.get("/stocks/quotes?symbols=TEST,BAD")
+    assert r.status_code == 200
+    data = r.json()["data"]
+    assert data["count"] == 2 and data["ok"] == 1 and data["failed"] == 1
+    assert data["quotes"][0]["ltp"] == 123.5
+    assert data["quotes"][1]["code"] == "INVALID_SYMBOL"
+    assert v2_client.get("/stocks/quotes").status_code == 400
+
+    async def fake_screener(**kwargs):
+        return {"rows": [{"symbol": "TEST", "ltp": 123.5, "meta": {"a": 1}}]}
+
+    monkeypatch.setattr(sec, "stock_screener", fake_screener)
+    r = v2_client.get("/stocks/screener?format=csv")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/csv")
+    assert "attachment; filename=" in r.headers["content-disposition"]
+    text = r.text
+    assert "symbol,ltp,meta" in text
+    assert 'TEST,123.5,"{""a"":1}"' in text
+    assert v2_client.get("/stocks/screener?format=xml").status_code == 400
+
+    async def fake_history(symbol, **kwargs):
+        return {"symbol": symbol, "interval": "daily", "rows": [{"date": "2026-12-23", "close": 123.5}]}
+
+    monkeypatch.setattr(sec, "stock_history", fake_history)
+    r = v2_client.get("/stocks/TEST/history?format=csv")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
+    assert "date,close" in r.text and "2026-12-23,123.5" in r.text
+
+    async def fake_rows(*args, **kwargs):
+        return {"date": "2026-12-23", "rows": [{"contractId": 1234567890123456, "symbol": "TEST", "name": "Test Corp", "buyerMemberId": "49", "sellerMemberId": "48", "buyerBrokerName": "A", "sellerBrokerName": "B", "quantity": 10, "rate": 100.0, "amount": 1000.0, "tradeType": "trade", "businessDate": "2026-12-23", "tradeTime": "11:00:00", "raw": {"x": 1}}]}
+
+    monkeypatch.setattr(floorsheet_ext, "floorsheet_rows", fake_rows)
+    r = v2_client.get("/floorsheet?format=csv&size=5")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
+    assert r.text.splitlines()[0].startswith("contractId,symbol,name,")
+    assert "1234567890123456,TEST" in r.text
+    assert "raw" not in r.text.splitlines()[0]
 
 
 def test_v2_stock_brokers_totals_regression(v2_client, monkeypatch):

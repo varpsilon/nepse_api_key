@@ -9,13 +9,15 @@ unchanged; these endpoints are additive and use the same envelope.
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
 import json
 import math
 import re
 from datetime import datetime, timedelta
 from typing import Any
 from fastapi import APIRouter, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from ..envelope import ok, now_utc_iso
 from ..errors import ApiError
@@ -105,6 +107,27 @@ def _bool_param(v: str | None, what: str, default: bool = False) -> bool:
 
 def _enum_param(v: str | None, allowed: list[str], what: str, default: str | None = None) -> str | None:
     return q_enum(v, allowed, what, default=default)
+
+
+def _csv_response(rows: list[dict], filename: str, fields: list[str] | None = None) -> Response:
+    """Return rows as a downloadable CSV attachment (for tabular exports)."""
+    rows = [r for r in (rows or []) if isinstance(r, dict)]
+    cols = list(fields or (list(rows[0].keys()) if rows else []))
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({
+            k: (json.dumps(v, ensure_ascii=False, separators=(",", ":")) if isinstance(v, (dict, list)) else ("" if v is None else v))
+            for k, v in row.items()
+            if k in cols
+        })
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "-", filename).strip("-") or "export.csv"
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{safe}"'},
+    )
 
 
 def _paginate(items: list, page: int, size: int) -> dict:
@@ -397,6 +420,7 @@ async def stocks_screener_route(
     top: str | None = Query(default=None),
     page: str | None = Query(default=None),
     size: str | None = Query(default=None),
+    format: str | None = Query(default=None),
 ):
     top_n = _top(top, 1000) if top else None
     data = await sec.stock_screener(
@@ -436,6 +460,8 @@ async def stocks_screener_route(
         page=_page(page),
         size=_page_size(size, 100, 1, 500) if size else None,
     )
+    if _enum_param(format, ["json", "csv"], "format", "json") == "csv":
+        return _csv_response(data.get("rows") or [], "nepse-stock-screener.csv")
     return ok(data)
 
 
@@ -447,6 +473,34 @@ async def stocks_undervalued_route(top: str = Query(default="20"), sector: str |
 @router.get("/stocks/most-overvalued")
 async def stocks_overvalued_route(top: str = Query(default="20"), sector: str | None = Query(default=None)):
     return ok(await sec.valuation_ranking("overvalued", top=_top(top), sector=sector))
+
+
+@router.get("/stocks/quotes")
+async def stocks_quotes_route(symbols: str | None = Query(default=None)):
+    """Batch quote lookup for up to 50 symbols; per-symbol failures are reported inline."""
+    syms = _validate_symbols(symbols, max_items=50)
+    if not syms:
+        raise ApiError(400, "INVALID_PARAM", "symbols is required (comma-separated)")
+
+    async def one(sym: str) -> dict:
+        try:
+            q = await sec.stock_quote(sym)
+            return {"symbol": sym, "ok": True, **q}
+        except ApiError as e:
+            return {"symbol": sym, "ok": False, "code": e.code, "message": e.message}
+        except Exception as e:
+            return {"symbol": sym, "ok": False, "code": "ERROR", "message": str(e)[:160]}
+
+    rows = await asyncio.gather(*(one(sym) for sym in syms))
+    failed = [r for r in rows if not r.get("ok")]
+    return ok({
+        "count": len(rows),
+        "ok": len(rows) - len(failed),
+        "failed": len(failed),
+        "asOf": now_utc_iso(),
+        "quotes": rows,
+        "errors": failed,
+    })
 
 
 @router.get("/stocks/{symbol}")
@@ -465,8 +519,11 @@ async def stock_ohlc_route(symbol: str):
 
 
 @router.get("/stocks/{symbol}/history")
-async def stock_history_route(symbol: str, time: str = Query(default="ALL"), interval: str = Query(default="daily"), from_date: str | None = Query(default=None), to_date: str | None = Query(default=None)):
-    return ok(await sec.stock_history(symbol, time=_time(time, "ALL"), interval=interval, from_date=_date(from_date), to_date=_date(to_date)))
+async def stock_history_route(symbol: str, time: str = Query(default="ALL"), interval: str = Query(default="daily"), from_date: str | None = Query(default=None), to_date: str | None = Query(default=None), format: str | None = Query(default=None)):
+    data = await sec.stock_history(symbol, time=_time(time, "ALL"), interval=interval, from_date=_date(from_date), to_date=_date(to_date))
+    if _enum_param(format, ["json", "csv"], "format", "json") == "csv":
+        return _csv_response(data.get("rows") or [], f"{data.get('symbol', symbol)}-history-{data.get('interval', interval)}.csv")
+    return ok(data)
 
 
 @router.get("/stocks/{symbol}/chart")
@@ -533,9 +590,14 @@ async def floorsheet_route(
     buyer: str | None = Query(default=None),
     seller: str | None = Query(default=None),
     min_quantity: str | None = Query(default=None),
+    format: str | None = Query(default=None),
 ):
     from ..services.floorsheet_ext import floorsheet_rows  # noqa
-    return ok(await floorsheet_rows(_date(date), _page(page), _page_size(size, 100, 1, 500), symbol=_symbol(symbol, False), buyer=buyer, seller=seller, min_quantity=q_int(min_quantity, "min_quantity", default=None, minimum=0, maximum=100000000000)))
+    data = await floorsheet_rows(_date(date), _page(page), _page_size(size, 100, 1, 500), symbol=_symbol(symbol, False), buyer=buyer, seller=seller, min_quantity=q_int(min_quantity, "min_quantity", default=None, minimum=0, maximum=100000000000))
+    if _enum_param(format, ["json", "csv"], "format", "json") == "csv":
+        fields = ["contractId", "symbol", "name", "buyerMemberId", "sellerMemberId", "buyerBrokerName", "sellerBrokerName", "quantity", "rate", "amount", "tradeType", "businessDate", "tradeTime"]
+        return _csv_response(data.get("rows") or [], f"nepse-floorsheet-{data.get('date') or 'latest'}.csv", fields=fields)
+    return ok(data)
 
 
 @router.get("/floorsheet/statistics")
